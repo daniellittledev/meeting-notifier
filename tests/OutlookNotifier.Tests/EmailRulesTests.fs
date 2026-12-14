@@ -10,11 +10,11 @@ let private now = DateTimeOffset(2026, 4, 15, 10, 0, 0, TimeSpan.Zero)
 
 let private rule name from subject : Config.EmailRule =
     { Name = name; From = from; RecipientContains = ""; SubjectContains = subject
-      SubjectExcludesPrefix = "" }
+      SubjectExcludesPrefix = ""; Disabled = false }
 
 let private recipientRule recipient : Config.EmailRule =
     { Name = ""; From = ""; RecipientContains = recipient; SubjectContains = ""
-      SubjectExcludesPrefix = "" }
+      SubjectExcludesPrefix = ""; Disabled = false }
 
 let private email id fromName fromAddress subject (received: DateTimeOffset) =
     { Id = EmailId id
@@ -87,7 +87,7 @@ let ``recipientContains does not match when no recipient contains it`` () =
 let ``recipient and subject together both must match`` () =
     let r subject : Config.EmailRule =
         { Name = ""; From = ""; RecipientContains = "approval_requested"; SubjectContains = subject
-          SubjectExcludesPrefix = "" }
+          SubjectExcludesPrefix = ""; Disabled = false }
     EmailRules.matches (r "deployment review") deployApproval |> should be True
     EmailRules.matches (r "merged") deployApproval |> should be False
 
@@ -278,3 +278,28 @@ let ``an unknown folder name resolves to nothing`` () =
 let ``naming the Inbox is a no-op since it is always scanned`` () =
     EmailRules.includedFolderIds tree [ "inbox"; "Newsletters" ]
     |> should equal (set [ "news" ])
+
+[<Fact>]
+let ``enabledRules skips disabled rules`` () =
+    let on = rule "On" "github.com" ""
+    let off = { rule "Off" "github.com" "" with Disabled = true }
+    EmailRules.enabledRules [ on; off ] |> should equal [ on ]
+
+[<Fact>]
+let ``a disabled rule still matches so it can be dry-run`` () =
+    let off = { rule "Off" "github.com" "" with Disabled = true }
+    EmailRules.matches off (email "1" "GitHub" "notifications@github.com" "PR" now) |> should be True
+
+[<Fact>]
+let ``dryRun lists matches newest first with their status`` () =
+    let older = email "1" "GitHub" "notifications@github.com" "Older" (now.AddHours -3.0)
+    let newer = email "2" "GitHub" "notifications@github.com" "Newer" now
+    let other = email "3" "Bob" "bob@example.com" "Lunch" now
+    let status id = if id = EmailId "1" then EmailRules.CheckedOff else EmailRules.NotSurfaced
+    let report =
+        EmailRules.dryRun status [ rule "GitHub" "github.com" "" ]
+            { Emails = [ older; newer; other; newer ]; Truncated = false; NewestReceived = None }
+    report.Scanned |> should equal 3
+    report.Matches
+    |> List.map (fun m -> m.Alert.Email.Subject, m.Alert.RuleName, m.Status)
+    |> should equal [ "Newer", "GitHub", EmailRules.NotSurfaced; "Older", "GitHub", EmailRules.CheckedOff ]

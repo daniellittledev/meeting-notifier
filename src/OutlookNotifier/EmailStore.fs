@@ -34,8 +34,7 @@ module EmailStore =
     type StoreDto =
         { Since: Nullable<DateTimeOffset>
           Pending: PendingDto[]
-          Completed: CompletedDto[]
-          Rules: string }
+          Completed: CompletedDto[] }
 
     type EmailStore =
         { /// The polling cursor as of the last successful poll.
@@ -44,30 +43,27 @@ module EmailStore =
           Pending: EmailAlert list
           /// Checked-off emails, keyed by id, with their received time so
           /// they can be pruned once they're too old to be fetched again.
-          Completed: Map<EmailId, DateTimeOffset>
-          /// Fingerprint of the rules the cursor has been scanned against, so
-          /// a restart can tell when the rules changed and owe a look-back.
-          /// None until the first scan records one (and on legacy stores).
-          RulesSignature: string option }
+          Completed: Map<EmailId, DateTimeOffset> }
 
     let empty =
         { Since = None
           Pending = []
-          Completed = Map.empty
-          RulesSignature = None }
+          Completed = Map.empty }
 
-    /// Checked-off ids are kept this long; older mail is never re-fetched
-    /// (catch-up is capped well below this), so there's no need to remember it.
+    /// Checked-off ids are kept at least this long. Catch-up can reach
+    /// further back after a long absence, so `prune` also keeps anything a
+    /// restart could still re-fetch.
     let completedRetention = TimeSpan.FromDays 30.0
-
-    /// The furthest back a restart catches up, so a week away doesn't
-    /// unload a week of matching mail at once.
-    let maxCatchUp = TimeSpan.FromDays 3.0
 
     /// Has this email already been surfaced (pending or checked off)?
     let knows (id: EmailId) (store: EmailStore) : bool =
         Map.containsKey id store.Completed
         || store.Pending |> List.exists (fun a -> a.Email.Id = id)
+
+    let surfacedStatus (store: EmailStore) (id: EmailId) : EmailRules.SurfacedStatus =
+        if Map.containsKey id store.Completed then EmailRules.CheckedOff
+        elif store.Pending |> List.exists (fun a -> a.Email.Id = id) then EmailRules.Pending
+        else EmailRules.NotSurfaced
 
     let addPending (alerts: EmailAlert list) (store: EmailStore) : EmailStore =
         let fresh = alerts |> List.filter (fun a -> not (knows a.Email.Id store))
@@ -93,25 +89,19 @@ module EmailStore =
     let withSince (since: DateTimeOffset) (store: EmailStore) : EmailStore =
         { store with Since = Some since }
 
-    let withRulesSignature (signature: string) (store: EmailStore) : EmailStore =
-        { store with RulesSignature = Some signature }
+    /// The oldest receivedDateTime a restart could fetch again: the saved
+    /// cursor less the longest possible look-back.
+    let private earliestRefetch (store: EmailStore) : DateTimeOffset option =
+        store.Since
+        |> Option.map (fun s -> s - TimeSpan.FromHours(float Config.maxEmailLookbackHours))
 
-    /// A stable fingerprint of the active rules' matching criteria, with the
-    /// rule name and ordering ignored (neither affects what matches) so only a
-    /// real change to the criteria owes a look-back.
-    let rulesSignature (rules: Config.EmailRule seq) : string =
-        let norm (s: string) = (if isNull s then "" else s.Trim().ToLowerInvariant())
-        EmailRules.activeRules rules
-        |> List.map (fun r ->
-            sprintf "%s|%s|%s|%s"
-                (norm r.From) (norm r.RecipientContains)
-                (norm r.SubjectContains) (norm r.SubjectExcludesPrefix))
-        |> List.sort
-        |> String.concat "\n"
-
-    /// Forget checked-off emails older than the retention window.
+    /// Forget checked-off emails older than the retention window, unless the
+    /// next startup could still fetch them (they'd re-alert otherwise).
     let prune (now: DateTimeOffset) (store: EmailStore) : EmailStore =
-        let cutoff = now - completedRetention
+        let retentionCutoff = now - completedRetention
+        let cutoff =
+            earliestRefetch store
+            |> Option.fold (fun c e -> min c e) retentionCutoff
         { store with Completed = store.Completed |> Map.filter (fun _ r -> r >= cutoff) }
 
     /// The cursor moves every poll; only persist that movement once it's
@@ -129,32 +119,20 @@ module EmailStore =
             | _ -> false
         saved.Pending <> current.Pending
         || saved.Completed <> current.Completed
-        || saved.RulesSignature <> current.RulesSignature
         || cursorMoved
 
-    /// Where the first poll after launch should start: from the saved cursor
-    /// (capped at `maxCatchUp`), or `lookbackMinutes` back on a first run.
-    let startSince (now: DateTimeOffset) (lookbackMinutes: int) (store: EmailStore) =
+    /// Where the first poll after launch should start: the saved cursor or
+    /// `lookbackHours` ago, whichever is earlier. The cursor is never capped,
+    /// however long the app was closed, so there is no gap between the last
+    /// mail scanned and now; a large backlog pages in over several polls.
+    /// Always scanning the full look-back as well catches mail that matched
+    /// a rule added while the app was closed. Surfaced mail is de-duplicated
+    /// by the Pending and Completed sets, so the re-scan never re-alerts.
+    let startSince (now: DateTimeOffset) (lookbackHours: int) (store: EmailStore) =
+        let lookbackStart = now - TimeSpan.FromHours(float lookbackHours)
         match store.Since with
-        | Some s -> max s (now - maxCatchUp)
-        | None -> now - TimeSpan.FromMinutes(float lookbackMinutes)
-
-    /// Like `startSince`, but aware that the rules may have changed since the
-    /// cursor was last saved. An unchanged rule set resumes from the saved
-    /// cursor as usual; a changed one pulls the cursor back to cover the whole
-    /// look-back window, so mail that already matches a newly-added rule — but
-    /// arrived before it existed — is caught on the next poll. Already-handled
-    /// mail doesn't re-alert: the Completed and Pending sets still dedupe it.
-    let startSinceForRules
-        (now: DateTimeOffset)
-        (lookbackMinutes: int)
-        (signature: string)
-        (store: EmailStore)
-        : DateTimeOffset
-        =
-        let normal = startSince now lookbackMinutes store
-        if store.RulesSignature = Some signature then normal
-        else min normal (now - TimeSpan.FromMinutes(float lookbackMinutes))
+        | Some s -> min lookbackStart s
+        | None -> lookbackStart
 
     // ----- JSON (pure string <-> store)
 
@@ -184,8 +162,7 @@ module EmailStore =
               Completed =
                 store.Completed
                 |> Map.toArray
-                |> Array.map (fun (EmailId id, r) -> { CompletedDto.Id = id; Received = r })
-              Rules = (match store.RulesSignature with Some s -> s | None -> null) }
+                |> Array.map (fun (EmailId id, r) -> { CompletedDto.Id = id; Received = r }) }
         JsonSerializer.Serialize(dto, jsonOptions)
 
     /// Parse a saved store; anything unreadable yields the empty store
@@ -221,8 +198,7 @@ module EmailStore =
                     |> Map.ofArray
                 { Since = Option.ofNullable dto.Since
                   Pending = pending
-                  Completed = completed
-                  RulesSignature = (if isNull dto.Rules then None else Some dto.Rules) }
+                  Completed = completed }
         with _ -> empty
 
     // ----- Disk

@@ -37,6 +37,12 @@ module EmailRules =
     let activeRules (rules: Config.EmailRule seq) : Config.EmailRule list =
         rules |> Seq.filter isActive |> List.ofSeq
 
+    let isEnabled (rule: Config.EmailRule) = not rule.Disabled
+
+    /// The rules that raise reminders: complete and not switched off.
+    let enabledRules (rules: Config.EmailRule seq) : Config.EmailRule list =
+        rules |> Seq.filter (fun r -> isActive r && isEnabled r) |> List.ofSeq
+
     /// Does `email` satisfy `rule`? Each criterion that's set must match;
     /// unset criteria are ignored. A criterion is a comma-separated list of
     /// case-insensitive partial matches that passes when any one term hits.
@@ -71,6 +77,46 @@ module EmailRules =
 
     let firstMatch (rules: Config.EmailRule list) (email: Email) : Config.EmailRule option =
         rules |> List.tryFind (fun r -> matches r email)
+
+    /// Where a dry-run match stands in the live app. `NotSurfaced` on mail
+    /// the poller has already passed is the sign of a missed reminder.
+    type SurfacedStatus =
+        | NotSurfaced
+        | Pending
+        | CheckedOff
+
+    type DryRunMatch =
+        { Alert: EmailAlert
+          Status: SurfacedStatus }
+
+    /// What `rules` would have picked up from one fetch, without raising any
+    /// reminders. `Truncated` means the fetch hit its page cap, so older mail
+    /// in the window wasn't scanned.
+    type DryRunReport =
+        { Scanned: int
+          Truncated: bool
+          Matches: DryRunMatch list }
+
+    /// Run `rules` over `batch` the same way polling does (first matching
+    /// rule wins), newest first, tagging each match with `statusOf`.
+    let dryRun
+        (statusOf: EmailId -> SurfacedStatus)
+        (rules: Config.EmailRule list)
+        (batch: MailBatch)
+        : DryRunReport
+        =
+        let emails = batch.Emails |> List.distinctBy (fun e -> e.Id)
+        let matches =
+            emails
+            |> List.sortByDescending (fun e -> e.Received)
+            |> List.choose (fun e ->
+                firstMatch rules e
+                |> Option.map (fun r ->
+                    { Alert = { Email = e; RuleName = label r }
+                      Status = statusOf e.Id }))
+        { Scanned = List.length emails
+          Truncated = batch.Truncated
+          Matches = matches }
 
     /// Folder ids to scan in addition to the Inbox: the id of every folder
     /// whose display name matches one of `includedNames` (case-insensitive,

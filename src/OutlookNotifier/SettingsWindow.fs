@@ -35,7 +35,10 @@ module SettingsWindow =
           /// Friendly names of the active audio render devices.
           DeviceNames: unit -> string list
           /// A short connection-status line for the Account page.
-          StatusText: unit -> string }
+          StatusText: unit -> string
+          /// Scan the last N hours of mail with the given rules, raising no
+          /// reminders, to see what they would pick up.
+          DryRun: int -> Config.EmailRule list -> Async<Result<EmailRules.DryRunReport, string>> }
 
     // ----- Theme (light/dark from the Windows personalization setting) -----
 
@@ -523,6 +526,9 @@ module SettingsWindow =
 
     let private hasText (s: string) = not (String.IsNullOrWhiteSpace s)
 
+    /// A dry run only reads mail, so it may look further back than startup.
+    let private dryRunMaxHours = 168
+
     /// Single reusable Settings window. All members run on the UI (STA) thread.
     type SettingsView(initial: Config.AppConfig, callbacks: Callbacks) =
 
@@ -838,7 +844,8 @@ module SettingsWindow =
                   From = fromBox.Text.Trim()
                   RecipientContains = recipBox.Text.Trim()
                   SubjectContains = subjBox.Text.Trim()
-                  SubjectExcludesPrefix = excludeBox.Text.Trim() }
+                  SubjectExcludesPrefix = excludeBox.Text.Trim()
+                  Disabled = existing.Disabled }
             let hint = note "Set at least one of From, To/Cc or Subject; every one you set must match."
             panel.Children.Add hint |> ignore
             let mutable result = None
@@ -857,6 +864,94 @@ module SettingsWindow =
             nameBox.Focus() |> ignore
             dlg.ShowDialog() |> ignore
             result
+
+        /// Dry-run `rules` over the last N hours of mail and list what they
+        /// would pick up, so a rule can be debugged against real mail.
+        let showDryRunDialog (title: string) (rules: Config.EmailRule list) =
+            let dlg = dialog title
+            dlg.Width <- 820.0
+            let panel = StackPanel(Margin = Thickness 24.0)
+            let summary = text "" 14.0 FontWeights.SemiBold palette.Text
+            summary.TextWrapping <- TextWrapping.Wrap
+            summary.Margin <- Thickness(0.0, 16.0, 0.0, 8.0)
+            let results = StackPanel()
+            let resultsView =
+                ScrollViewer(
+                    Content = results,
+                    MaxHeight = 420.0,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto)
+            let mutable hours = cfg.EmailLookbackHours
+            let statusLabel status =
+                match status with
+                | EmailRules.NotSurfaced -> "Not surfaced"
+                | EmailRules.Pending -> "Pending"
+                | EmailRules.CheckedOff -> "Checked off"
+            let row (m: EmailRules.DryRunMatch) =
+                let g = Grid(Margin = Thickness(0.0, 0.0, 0.0, 8.0))
+                for w in [ 110.0; 160.0; 0.0; 100.0 ] do
+                    g.ColumnDefinitions.Add(
+                        ColumnDefinition(
+                            Width = (if w = 0.0 then GridLength(1.0, GridUnitType.Star) else GridLength w)))
+                let e = m.Alert.Email
+                let cells =
+                    [ e.Received.LocalDateTime.ToString "ddd HH:mm", palette.Subtle
+                      (if hasText e.FromName then e.FromName else e.FromAddress), palette.Text
+                      sprintf "%s  (%s)" e.Subject m.Alert.RuleName, palette.Text
+                      statusLabel m.Status,
+                      (if m.Status = EmailRules.NotSurfaced then palette.Accent else palette.Subtle) ]
+                cells
+                |> List.iteri (fun i (s, c) ->
+                    let t = text s 13.0 FontWeights.Normal c
+                    t.TextTrimming <- TextTrimming.CharacterEllipsis
+                    t.ToolTip <- s
+                    t.Margin <- Thickness(0.0, 0.0, 12.0, 0.0)
+                    Grid.SetColumn(t, i)
+                    g.Children.Add t |> ignore)
+                ui g
+            let render (report: Result<EmailRules.DryRunReport, string>) =
+                results.Children.Clear()
+                match report with
+                | Error msg -> summary.Text <- sprintf "Dry run failed: %s" msg
+                | Ok r ->
+                    let missed =
+                        r.Matches |> List.filter (fun m -> m.Status = EmailRules.NotSurfaced) |> List.length
+                    summary.Text <-
+                        sprintf "%d of %d emails from the last %d hours match.%s%s"
+                            (List.length r.Matches) r.Scanned hours
+                            (if missed > 0 then sprintf " %d not surfaced as a reminder yet." missed else "")
+                            (if r.Truncated then " Only the oldest emails were scanned: the window holds more than one fetch allows." else "")
+                    for m in r.Matches do
+                        results.Children.Add(row m) |> ignore
+            let run () =
+                summary.Text <- "Scanning..."
+                results.Children.Clear()
+                async {
+                    let! report = callbacks.DryRun hours rules
+                    dlg.Dispatcher.Invoke(fun () -> render report)
+                }
+                |> Async.Start
+            let controls = StackPanel(Orientation = Orientation.Horizontal)
+            let hoursLabel = text "Look back" 14.0 FontWeights.Normal palette.Text
+            hoursLabel.VerticalAlignment <- VerticalAlignment.Center
+            hoursLabel.Margin <- Thickness(0.0, 0.0, 12.0, 0.0)
+            controls.Children.Add hoursLabel |> ignore
+            controls.Children.Add(stepper "dry run hours" hours 1 dryRunMaxHours "h" (fun v -> hours <- v)) |> ignore
+            let runButton = accentButton "Run" run
+            runButton.Margin <- Thickness(12.0, 0.0, 0.0, 0.0)
+            controls.Children.Add runButton |> ignore
+            panel.Children.Add controls |> ignore
+            panel.Children.Add(
+                note "Nothing is surfaced or changed. \"Not surfaced\" on older mail means the live app missed it; check the folder it's in is scanned.") |> ignore
+            panel.Children.Add summary |> ignore
+            panel.Children.Add resultsView |> ignore
+            let close = button "Close" (fun () -> dlg.Close())
+            close.IsCancel <- true
+            close.HorizontalAlignment <- HorizontalAlignment.Right
+            close.Margin <- Thickness(0.0, 16.0, 0.0, 0.0)
+            panel.Children.Add close |> ignore
+            dlg.Content <- panel
+            dlg.Loaded.Add(fun _ -> run ())
+            dlg.ShowDialog() |> ignore
 
         // ----- pages -----
 
@@ -979,6 +1074,17 @@ module SettingsWindow =
                             |> String.concat "\n"
                         let name = EmailRules.label r
                         let actions = StackPanel(Orientation = Orientation.Horizontal)
+                        let enabled =
+                            toggle (sprintf "Enable %s" name) (EmailRules.isEnabled r) (fun on ->
+                                change (fun c ->
+                                    { c with
+                                        EmailRules =
+                                            c.EmailRules
+                                            |> Array.updateAt i { c.EmailRules.[i] with Disabled = not on } }))
+                        enabled.SetValue(FrameworkElement.MarginProperty, Thickness(0.0, 0.0, 12.0, 0.0))
+                        let test = button "Test" (fun () -> showDryRunDialog (sprintf "Dry run: %s" name) [ r ])
+                        test.Margin <- Thickness(0.0, 0.0, 8.0, 0.0)
+                        AutomationProperties.SetName(test, sprintf "Test %s" name)
                         let edit = button "Edit" (fun () -> editRule (Some i))
                         edit.Margin <- Thickness(0.0, 0.0, 8.0, 0.0)
                         AutomationProperties.SetName(edit, sprintf "Edit %s" name)
@@ -988,6 +1094,8 @@ module SettingsWindow =
                                     { c with EmailRules = c.EmailRules |> Array.removeAt i })
                                 renderRules ())
                         AutomationProperties.SetName(delete, sprintf "Delete %s" name)
+                        actions.Children.Add enabled |> ignore
+                        actions.Children.Add test |> ignore
                         actions.Children.Add edit |> ignore
                         actions.Children.Add delete |> ignore
                         rulesPanel.Children.Add(card Glyph.mail name criteria (ui actions) false) |> ignore)
@@ -996,7 +1104,7 @@ module SettingsWindow =
                 let existing =
                     match index with
                     | Some i when i < Array.length cfg.EmailRules -> cfg.EmailRules.[i]
-                    | _ -> { Name = ""; From = ""; RecipientContains = ""; SubjectContains = ""; SubjectExcludesPrefix = "" }
+                    | _ -> { Name = ""; From = ""; RecipientContains = ""; SubjectContains = ""; SubjectExcludesPrefix = ""; Disabled = false }
                 match showRuleDialog existing with
                 | Some r ->
                     change (fun c ->
@@ -1006,18 +1114,24 @@ module SettingsWindow =
                     renderRules ()
                 | None -> ()
 
-            let addRule = accentButton "Add rule" (fun () -> editRule None)
-            Grid.SetColumn(addRule, 1)
-            header.Children.Add addRule |> ignore
+            let headerActions = StackPanel(Orientation = Orientation.Horizontal)
+            let testAll =
+                button "Test enabled rules" (fun () ->
+                    showDryRunDialog "Dry run: enabled rules" (EmailRules.enabledRules cfg.EmailRules))
+            testAll.Margin <- Thickness(0.0, 0.0, 8.0, 0.0)
+            headerActions.Children.Add testAll |> ignore
+            headerActions.Children.Add(accentButton "Add rule" (fun () -> editRule None)) |> ignore
+            Grid.SetColumn(headerActions, 1)
+            header.Children.Add headerActions |> ignore
             p.Children.Add header |> ignore
             p.Children.Add rulesPanel |> ignore
 
             p.Children.Add(sectionHeader "Scanning") |> ignore
             p.Children.Add(
                 card Glyph.history "Look back on startup"
-                    "Catch reminders that arrived just before the app started"
-                    (stepper "look-back minutes" cfg.EmailLookbackMinutes 1 1440 "min" (fun v ->
-                        change (fun c -> { c with EmailLookbackMinutes = v })))
+                    "Every startup re-scans this far back, so overnight mail is never missed"
+                    (stepper "look-back hours" cfg.EmailLookbackHours 1 Config.maxEmailLookbackHours "h" (fun v ->
+                        change (fun c -> { c with EmailLookbackHours = v })))
                     false) |> ignore
 
             // Folders: title above a wrap of chips (Inbox is always scanned).

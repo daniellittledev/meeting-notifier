@@ -72,7 +72,7 @@ this file directly:
   "pollIntervalSeconds": 60,
   "soundOnFinalOnly": false,
   "emailRules": [],
-  "emailLookbackMinutes": 60,
+  "emailLookbackHours": 24,
   "emailIncludedFolders": []
 }
 ```
@@ -134,9 +134,22 @@ and other things where someone is waiting on you:
 - When a rule sets more than one criterion, all set criteria must match. A
   rule with no matching criterion is ignored.
 - `name` — optional label shown on the row; defaults to the criteria.
-- `emailLookbackMinutes` — on the very first launch with rules, also pick
-  up matching mail received this many minutes earlier (default: 60). After
-  that the app resumes from where it last polled.
+- `disabled` — set to `true` to park a rule without deleting it. A disabled
+  rule raises no reminders but can still be dry-run.
+- `emailLookbackHours` — every startup re-scans at least this many hours of
+  mail (default: 24, max: 72), so anything that matched a rule before it
+  existed is picked up. Already-surfaced mail never re-alerts.
+
+The app keeps a cursor of the last mail it scanned and always resumes from
+it, however long it was closed, so there are no gaps. A large backlog is
+paged in over several polls rather than skipped.
+
+**Debugging rules:** in Settings → Email reminders, **Test** on a rule (or
+**Test enabled rules**) dry-runs it over the last N hours of mail and lists
+every match without raising reminders. Each match shows whether it is
+pending, checked off or *not surfaced*; a not-surfaced match on older mail
+means the live app missed it (often because the mail sits in a folder that
+isn't scanned).
 
 - `emailIncludedFolders` — extra folders to scan in addition to the Inbox,
   by display name (case-insensitive), e.g. `["Archive", "Newsletters"]`. A

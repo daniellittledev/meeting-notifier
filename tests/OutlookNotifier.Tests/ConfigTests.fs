@@ -15,7 +15,7 @@ let private baseCfg : Config.AppConfig =
       SoundOnFinalOnly = false
       Volume = 70
       EmailRules = [||]
-      EmailLookbackMinutes = 60
+      EmailLookbackHours = 24
       EmailIncludedFolders = [||]
       TrayClickOpensSettings = true
       EmailSoundEnabled = false
@@ -106,7 +106,7 @@ let ``sanitize replaces null email rules with an empty array`` () =
 let ``sanitize replaces null rule fields with empty strings`` () =
     let rule : Config.EmailRule =
         { Name = null; From = "github.com"; RecipientContains = null; SubjectContains = null
-          SubjectExcludesPrefix = null }
+          SubjectExcludesPrefix = null; Disabled = false }
     let cfg = { baseCfg with EmailRules = [| rule |] }
     let r = (Config.sanitize cfg).EmailRules.[0]
     r.Name |> should equal ""
@@ -117,8 +117,13 @@ let ``sanitize replaces null rule fields with empty strings`` () =
 
 [<Fact>]
 let ``sanitize defaults a missing email lookback`` () =
-    let cfg = { baseCfg with EmailLookbackMinutes = 0 }
-    (Config.sanitize cfg).EmailLookbackMinutes |> should equal 60
+    let cfg = { baseCfg with EmailLookbackHours = 0 }
+    (Config.sanitize cfg).EmailLookbackHours |> should equal 24
+
+[<Fact>]
+let ``sanitize caps the email lookback`` () =
+    let cfg = { baseCfg with EmailLookbackHours = 1000 }
+    (Config.sanitize cfg).EmailLookbackHours |> should equal Config.maxEmailLookbackHours
 
 [<Fact>]
 let ``sanitize trims included folders and drops blanks`` () =
