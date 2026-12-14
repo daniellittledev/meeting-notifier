@@ -60,10 +60,10 @@ module EmailStore =
         Map.containsKey id store.Completed
         || store.Pending |> List.exists (fun a -> a.Email.Id = id)
 
-    let surfacedStatus (store: EmailStore) (id: EmailId) : EmailRules.SurfacedStatus =
-        if Map.containsKey id store.Completed then EmailRules.CheckedOff
-        elif store.Pending |> List.exists (fun a -> a.Email.Id = id) then EmailRules.Pending
-        else EmailRules.NotSurfaced
+    let surfacedStatus (store: EmailStore) (id: EmailId) : EmailRules.SurfacedStatus option =
+        if Map.containsKey id store.Completed then Some EmailRules.CheckedOff
+        elif store.Pending |> List.exists (fun a -> a.Email.Id = id) then Some EmailRules.Pending
+        else None
 
     let addPending (alerts: EmailAlert list) (store: EmailStore) : EmailStore =
         let fresh = alerts |> List.filter (fun a -> not (knows a.Email.Id store))

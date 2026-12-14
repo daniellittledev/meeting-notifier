@@ -147,9 +147,10 @@ paged in over several polls rather than skipped.
 **Debugging rules:** in Settings → Email reminders, **Test** on a rule (or
 **Test enabled rules**) dry-runs it over the last N hours of mail and lists
 every match without raising reminders. Each match shows whether it is
-pending, checked off or *not surfaced*; a not-surfaced match on older mail
-means the live app missed it (often because the mail sits in a folder that
-isn't scanned).
+pending, checked off, *missed* (the live app scanned past it without
+surfacing it), not polled yet, or *rule not live* (the rule is off or was
+changed since startup). Only scanned folders are searched, so if an email
+you expected doesn't appear at all, it's in a folder that isn't scanned.
 
 - `emailIncludedFolders` — extra folders to scan in addition to the Inbox,
   by display name (case-insensitive), e.g. `["Archive", "Newsletters"]`. A

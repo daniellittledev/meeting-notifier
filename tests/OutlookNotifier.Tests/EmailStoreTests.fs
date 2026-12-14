@@ -100,7 +100,7 @@ let ``surfacedStatus reports pending, checked off and unseen mail`` () =
         |> EmailStore.addPending [ alert "a" now; alert "b" now ]
         |> EmailStore.markDone [ EmailId "b" ]
     [ "a"; "b"; "c" ] |> List.map (EmailId >> EmailStore.surfacedStatus s)
-    |> should equal [ EmailRules.Pending; EmailRules.CheckedOff; EmailRules.NotSurfaced ]
+    |> should equal [ Some EmailRules.Pending; Some EmailRules.CheckedOff; None ]
 
 [<Fact>]
 let ``json round-trips the whole store`` () =

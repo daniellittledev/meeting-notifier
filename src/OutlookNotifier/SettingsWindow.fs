@@ -883,9 +883,11 @@ module SettingsWindow =
             let mutable hours = cfg.EmailLookbackHours
             let statusLabel status =
                 match status with
-                | EmailRules.NotSurfaced -> "Not surfaced"
                 | EmailRules.Pending -> "Pending"
                 | EmailRules.CheckedOff -> "Checked off"
+                | EmailRules.Missed -> "Missed"
+                | EmailRules.NotYetPolled -> "Not polled yet"
+                | EmailRules.RuleNotLive -> "Rule not live"
             let row (m: EmailRules.DryRunMatch) =
                 let g = Grid(Margin = Thickness(0.0, 0.0, 0.0, 8.0))
                 for w in [ 110.0; 160.0; 0.0; 100.0 ] do
@@ -898,7 +900,7 @@ module SettingsWindow =
                       (if hasText e.FromName then e.FromName else e.FromAddress), palette.Text
                       sprintf "%s  (%s)" e.Subject m.Alert.RuleName, palette.Text
                       statusLabel m.Status,
-                      (if m.Status = EmailRules.NotSurfaced then palette.Accent else palette.Subtle) ]
+                      (if m.Status = EmailRules.Missed then palette.Accent else palette.Subtle) ]
                 cells
                 |> List.iteri (fun i (s, c) ->
                     let t = text s 13.0 FontWeights.Normal c
@@ -908,26 +910,33 @@ module SettingsWindow =
                     Grid.SetColumn(t, i)
                     g.Children.Add t |> ignore)
                 ui g
-            let render (report: Result<EmailRules.DryRunReport, string>) =
+            // Each run renders only if it's still the latest, and labels its
+            // own window, so a slow earlier scan can't overwrite a newer one.
+            let mutable latestRun = 0
+            let render (runHours: int) (report: Result<EmailRules.DryRunReport, string>) =
                 results.Children.Clear()
                 match report with
                 | Error msg -> summary.Text <- sprintf "Dry run failed: %s" msg
                 | Ok r ->
                     let missed =
-                        r.Matches |> List.filter (fun m -> m.Status = EmailRules.NotSurfaced) |> List.length
+                        r.Matches |> List.filter (fun m -> m.Status = EmailRules.Missed) |> List.length
                     summary.Text <-
                         sprintf "%d of %d emails from the last %d hours match.%s%s"
-                            (List.length r.Matches) r.Scanned hours
-                            (if missed > 0 then sprintf " %d not surfaced as a reminder yet." missed else "")
+                            (List.length r.Matches) r.Scanned runHours
+                            (if missed > 0 then sprintf " %d missed by the live app." missed else "")
                             (if r.Truncated then " Only the oldest emails were scanned: the window holds more than one fetch allows." else "")
                     for m in r.Matches do
                         results.Children.Add(row m) |> ignore
             let run () =
+                latestRun <- latestRun + 1
+                let thisRun = latestRun
+                let runHours = hours
                 summary.Text <- "Scanning..."
                 results.Children.Clear()
                 async {
-                    let! report = callbacks.DryRun hours rules
-                    dlg.Dispatcher.Invoke(fun () -> render report)
+                    let! report = callbacks.DryRun runHours rules
+                    dlg.Dispatcher.Invoke(fun () ->
+                        if thisRun = latestRun then render runHours report)
                 }
                 |> Async.Start
             let controls = StackPanel(Orientation = Orientation.Horizontal)
@@ -941,7 +950,7 @@ module SettingsWindow =
             controls.Children.Add runButton |> ignore
             panel.Children.Add controls |> ignore
             panel.Children.Add(
-                note "Nothing is surfaced or changed. \"Not surfaced\" on older mail means the live app missed it; check the folder it's in is scanned.") |> ignore
+                note "Nothing is surfaced or changed. Only scanned folders are searched, so mail outside them never shows here. \"Missed\" means the live app scanned past a match without surfacing it; \"Rule not live\" means the rule is off or changed since startup.") |> ignore
             panel.Children.Add summary |> ignore
             panel.Children.Add resultsView |> ignore
             let close = button "Close" (fun () -> dlg.Close())

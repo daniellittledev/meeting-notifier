@@ -271,8 +271,12 @@ module TrayApp =
                     return Error "Email isn't connected yet. Add a rule, restart the app and try again."
                 | Some mail ->
                     let! result = mail.GetEmailsSince(DateTimeOffset.Now - TimeSpan.FromHours(float hours))
-                    let store = lock stateLock (fun () -> emailStore)
-                    return result |> Result.map (EmailRules.dryRun (EmailStore.surfacedStatus store) rules)
+                    let live : EmailRules.LivePoller =
+                        lock stateLock (fun () ->
+                            { Rules = emailRules
+                              Cursor = emailState.Since
+                              Surfaced = EmailStore.surfacedStatus emailStore })
+                    return result |> Result.map (EmailRules.dryRun live rules)
             }
 
         /// Fetch new mail and surface any that match a rule. Returns the

@@ -78,12 +78,26 @@ module EmailRules =
     let firstMatch (rules: Config.EmailRule list) (email: Email) : Config.EmailRule option =
         rules |> List.tryFind (fun r -> matches r email)
 
-    /// Where a dry-run match stands in the live app. `NotSurfaced` on mail
-    /// the poller has already passed is the sign of a missed reminder.
+    /// Where a dry-run match stands in the live app. Only `Missed` is a real
+    /// miss: the poller scanned past the email with rules that match it and
+    /// never surfaced it.
     type SurfacedStatus =
-        | NotSurfaced
         | Pending
         | CheckedOff
+        | Missed
+        /// Newer than the poller's cursor, so the next poll decides it.
+        | NotYetPolled
+        /// No rule the poller is running matches it: the tested rule is
+        /// disabled, or was added or edited since startup.
+        | RuleNotLive
+
+    /// What the running poller is working with, so a dry run can tell a real
+    /// miss from mail it simply hasn't evaluated with these rules.
+    type LivePoller =
+        { Rules: Config.EmailRule list
+          Cursor: DateTimeOffset
+          /// Pending or CheckedOff for mail already surfaced, else None.
+          Surfaced: EmailId -> SurfacedStatus option }
 
     type DryRunMatch =
         { Alert: EmailAlert
@@ -97,10 +111,19 @@ module EmailRules =
           Truncated: bool
           Matches: DryRunMatch list }
 
+    let private statusIn (live: LivePoller) (email: Email) : SurfacedStatus =
+        let liveRuleMatches = firstMatch live.Rules email |> Option.isSome
+        match live.Surfaced email.Id with
+        | Some status -> status
+        | None when not liveRuleMatches -> RuleNotLive
+        | None when email.Received >= live.Cursor -> NotYetPolled
+        | None -> Missed
+
     /// Run `rules` over `batch` the same way polling does (first matching
-    /// rule wins), newest first, tagging each match with `statusOf`.
+    /// rule wins), newest first, tagging each match with where it stands in
+    /// the `live` poller.
     let dryRun
-        (statusOf: EmailId -> SurfacedStatus)
+        (live: LivePoller)
         (rules: Config.EmailRule list)
         (batch: MailBatch)
         : DryRunReport
@@ -113,7 +136,7 @@ module EmailRules =
                 firstMatch rules e
                 |> Option.map (fun r ->
                     { Alert = { Email = e; RuleName = label r }
-                      Status = statusOf e.Id }))
+                      Status = statusIn live e }))
         { Scanned = List.length emails
           Truncated = batch.Truncated
           Matches = matches }
