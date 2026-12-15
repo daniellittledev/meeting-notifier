@@ -185,6 +185,7 @@ module EmailStore =
                               // ran before the email was persisted; no need to
                               // store or restore them.
                               Recipients = []
+                              Preview = ""
                               Received = p.Received
                               WebLink =
                                 if String.IsNullOrWhiteSpace p.WebLink then None

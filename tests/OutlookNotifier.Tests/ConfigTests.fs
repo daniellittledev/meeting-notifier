@@ -105,7 +105,7 @@ let ``sanitize replaces null email rules with an empty array`` () =
 [<Fact>]
 let ``sanitize replaces null rule fields with empty strings`` () =
     let rule : Config.EmailRule =
-        { Name = null; From = "github.com"; RecipientContains = null; SubjectContains = null
+        { Name = null; From = "github.com"; RecipientContains = null; SubjectContains = null; BodyContains = null
           SubjectExcludesPrefix = null; Disabled = false }
     let cfg = { baseCfg with EmailRules = [| rule |] }
     let r = (Config.sanitize cfg).EmailRules.[0]
@@ -113,7 +113,20 @@ let ``sanitize replaces null rule fields with empty strings`` () =
     r.From |> should equal "github.com"
     r.RecipientContains |> should equal ""
     r.SubjectContains |> should equal ""
+    r.BodyContains |> should equal ""
     r.SubjectExcludesPrefix |> should equal ""
+
+[<Fact>]
+let ``parseRules reads a rules array and cleans it up`` () =
+    let rules =
+        Config.parseRules """[ { "name": "Reviews", "from": "notifications@github.com", "bodyContains": "requested your review on" } ]"""
+    rules |> Result.map (Array.map (fun r -> r.Name, r.BodyContains, r.SubjectContains, r.Disabled))
+    |> should equal (Ok [| "Reviews", "requested your review on", "", false |] : Result<_, string>)
+
+[<Fact>]
+let ``parseRules rejects a whole config object instead of throwing`` () =
+    Config.parseRules """{ "emailRules": [] }""" |> Result.isError |> should be True
+    Config.parseRules "null" |> Result.isError |> should be True
 
 [<Fact>]
 let ``sanitize defaults a missing email lookback`` () =

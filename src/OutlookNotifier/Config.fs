@@ -11,7 +11,7 @@ open System.Text.Json.Serialization.Custom
 module Config =
 
     /// A rule that turns a matching incoming email into a check-off reminder.
-    /// `From`, `RecipientContains` and `SubjectContains` are case-insensitive
+    /// `From`, `RecipientContains`, `SubjectContains` and `BodyContains` are case-insensitive
     /// partial matches; every criterion that is set must match. A rule with no
     /// matching criterion set is ignored.
     [<CLIMutable>]
@@ -27,6 +27,11 @@ module Config =
           /// "approval_requested@noreply.github.com" (which rides in Cc).
           RecipientContains: string
           SubjectContains: string
+          /// Matched against the start of the body (~255 chars). GitHub
+          /// threads every notification for a PR under one "Re:" subject and
+          /// keeps the review_requested reason on all of them; only the body
+          /// says what happened, e.g. "requested your review on".
+          BodyContains: string
           /// Reply/forward prefixes to skip, comma-separated (e.g. "Re:, Fwd:").
           /// A match is rejected when the subject starts with any listed term.
           /// This only narrows a rule; it never makes one active on its own.
@@ -175,6 +180,7 @@ module Config =
                   From = orEmpty r.From
                   RecipientContains = orEmpty r.RecipientContains
                   SubjectContains = orEmpty r.SubjectContains
+                  BodyContains = orEmpty r.BodyContains
                   SubjectExcludesPrefix = orEmpty r.SubjectExcludesPrefix
                   Disabled = r.Disabled })
         // A missing field deserialises to 0 (including configs that predate
@@ -203,6 +209,17 @@ module Config =
             TenantId = (if isNull cfg.TenantId then "" else cfg.TenantId)
             AudioDeviceName =
                 (if isNull cfg.AudioDeviceName then "" else cfg.AudioDeviceName) }
+
+    /// Parse a JSON array of rules (the shape of `emailRules`), cleaned up
+    /// the same way as the config's own rules. Lets `--diagnose` try rules
+    /// without touching the live config.
+    let parseRules (json: string) : Result<EmailRule[], string> =
+        try
+            let rules = JsonSerializer.Deserialize<EmailRule[]>(json, jsonOptions ())
+            if isNull rules then Error "expected a JSON array of rules"
+            else Ok (sanitize { defaults with EmailRules = rules }).EmailRules
+        with :? JsonException as ex ->
+            Error $"expected a JSON array of rules (the shape of emailRules): {ex.Message}"
 
     let save (cfg: AppConfig) : unit =
         ensureDir ()

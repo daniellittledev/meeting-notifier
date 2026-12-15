@@ -33,6 +33,7 @@ module EmailRules =
         not (List.isEmpty (terms rule.From))
         || not (List.isEmpty (terms rule.RecipientContains))
         || not (List.isEmpty (terms rule.SubjectContains))
+        || not (List.isEmpty (terms rule.BodyContains))
 
     let activeRules (rules: Config.EmailRule seq) : Config.EmailRule list =
         rules |> Seq.filter isActive |> List.ofSeq
@@ -43,26 +44,35 @@ module EmailRules =
     let enabledRules (rules: Config.EmailRule seq) : Config.EmailRule list =
         rules |> Seq.filter (fun r -> isActive r && isEnabled r) |> List.ofSeq
 
-    /// Does `email` satisfy `rule`? Each criterion that's set must match;
-    /// unset criteria are ignored. A criterion is a comma-separated list of
-    /// case-insensitive partial matches that passes when any one term hits.
-    let matches (rule: Config.EmailRule) (email: Email) : bool =
-        let anyTerm (criterion: string) (hit: string -> bool) =
+    /// One set criterion of a rule and whether `email` passes it.
+    type CriterionCheck =
+        { Criterion: string
+          Terms: string list
+          Passed: bool }
+
+    /// Each criterion `rule` sets, checked against `email`. A criterion is a
+    /// comma-separated list of case-insensitive partial matches that passes
+    /// when any one term hits; the subject exclusion passes when no prefix
+    /// starts the subject. Unset criteria are left out.
+    let explain (rule: Config.EmailRule) (email: Email) : CriterionCheck list =
+        let check name criterion (passes: string list -> bool) =
             match terms criterion with
-            | [] -> true
-            | ts -> ts |> List.exists hit
-        let fromOk =
-            anyTerm rule.From (fun t ->
-                containsCI t email.FromAddress || containsCI t email.FromName)
-        let recipientOk =
-            anyTerm rule.RecipientContains (fun t ->
-                email.Recipients |> List.exists (containsCI t))
-        let subjectOk =
-            anyTerm rule.SubjectContains (fun t -> containsCI t email.Subject)
-        let notExcluded =
-            terms rule.SubjectExcludesPrefix
-            |> List.forall (fun p -> not (startsWithCI p email.Subject))
-        isActive rule && fromOk && recipientOk && subjectOk && notExcluded
+            | [] -> None
+            | ts -> Some { Criterion = name; Terms = ts; Passed = passes ts }
+        [ check "From" rule.From (List.exists (fun t ->
+              containsCI t email.FromAddress || containsCI t email.FromName))
+          check "To/Cc" rule.RecipientContains (List.exists (fun t ->
+              email.Recipients |> List.exists (containsCI t)))
+          check "Subject" rule.SubjectContains (List.exists (fun t -> containsCI t email.Subject))
+          check "Body" rule.BodyContains (List.exists (fun t -> containsCI t email.Preview))
+          check "Skip subject prefix" rule.SubjectExcludesPrefix (List.forall (fun p ->
+              not (startsWithCI p email.Subject))) ]
+        |> List.choose id
+
+    /// Does `email` satisfy `rule`? Every criterion that's set must pass;
+    /// a rule with no matching criterion matches nothing.
+    let matches (rule: Config.EmailRule) (email: Email) : bool =
+        isActive rule && explain rule email |> List.forall (fun c -> c.Passed)
 
     /// The label shown for a rule: its name, or a summary of its criteria.
     let label (rule: Config.EmailRule) : string =
@@ -71,6 +81,7 @@ module EmailRules =
             [ (if hasText rule.From then Some(rule.From.Trim()) else None)
               (if hasText rule.RecipientContains then Some(sprintf "to/cc %s" (rule.RecipientContains.Trim())) else None)
               (if hasText rule.SubjectContains then Some(sprintf "\"%s\"" (rule.SubjectContains.Trim())) else None)
+              (if hasText rule.BodyContains then Some(sprintf "body \"%s\"" (rule.BodyContains.Trim())) else None)
               (if hasText rule.SubjectExcludesPrefix then Some(sprintf "not %s" (rule.SubjectExcludesPrefix.Trim())) else None) ]
             |> List.choose id
             |> String.concat " · "
@@ -141,27 +152,57 @@ module EmailRules =
           Truncated = batch.Truncated
           Matches = matches }
 
-    /// Folder ids to scan in addition to the Inbox: the id of every folder
-    /// whose display name matches one of `includedNames` (case-insensitive,
-    /// exact name, no sub-folders — a sub-folder is only scanned when named
-    /// in its own right). The Inbox is always scanned, so naming it here is a
-    /// no-op rather than a second scan of the same folder.
+    /// Graph's well-known id for the Inbox, which is always scanned.
+    let inboxFolderId = "inbox"
+
+    let isInbox (f: MailFolder) =
+        String.Equals(f.DisplayName.Trim(), "Inbox", StringComparison.OrdinalIgnoreCase)
+
+    /// What a configured folder name resolved to.
+    type FolderResolution =
+        /// "Inbox": scanned regardless, so naming it is a no-op.
+        | AlwaysScanned
+        | Found of MailFolder list
+        | NotFound
+
+    /// Resolve each configured name (case-insensitive, exact name, no
+    /// sub-folders: a sub-folder is only scanned when named in its own
+    /// right) against the mailbox's folders. Blank names are dropped.
+    let resolveIncludedFolders
+        (folders: MailFolder list)
+        (includedNames: string list)
+        : (string * FolderResolution) list
+        =
+        let named (n: string) (f: MailFolder) =
+            String.Equals(f.DisplayName.Trim(), n, StringComparison.OrdinalIgnoreCase)
+        includedNames
+        |> List.map (fun n -> n.Trim())
+        |> List.filter hasText
+        |> List.map (fun n ->
+            let hits = folders |> List.filter (named n)
+            let resolution =
+                if hits |> List.exists isInbox then AlwaysScanned
+                elif List.isEmpty hits then NotFound
+                else Found hits
+            n, resolution)
+
+    /// Folder ids to scan in addition to the Inbox.
     let includedFolderIds
         (folders: MailFolder list)
         (includedNames: string list)
         : Set<string>
         =
-        let names = includedNames |> List.map (fun n -> n.Trim()) |> List.filter hasText
-        let isInbox (f: MailFolder) =
-            String.Equals(f.DisplayName.Trim(), "Inbox", StringComparison.OrdinalIgnoreCase)
-        let nameMatches (f: MailFolder) =
-            names
-            |> List.exists (fun n ->
-                String.Equals(f.DisplayName.Trim(), n, StringComparison.OrdinalIgnoreCase))
-        folders
-        |> List.filter (fun f -> nameMatches f && not (isInbox f))
-        |> List.map (fun f -> f.FolderId)
+        resolveIncludedFolders folders includedNames
+        |> List.collect (fun (_, r) ->
+            match r with
+            | Found fs -> fs |> List.map (fun f -> f.FolderId)
+            | AlwaysScanned | NotFound -> [])
         |> Set.ofList
+
+    /// Every folder a poll fetches, Inbox first. Shared by the poller and
+    /// `--diagnose` so the diagnostic always mirrors what is polled.
+    let scannedFolderIds (included: Set<string>) : string list =
+        inboxFolderId :: Set.toList included
 
     /// Polling cursor. `Since` is the receivedDateTime lower bound for the
     /// next fetch; `Seen` holds every email already evaluated (with its

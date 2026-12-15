@@ -138,6 +138,7 @@ module GraphParsing =
           ccRecipients: GraphRecipient[]
           receivedDateTime: string
           internetMessageId: string
+          bodyPreview: string
           webLink: string
           parentFolderId: string }
 
@@ -183,6 +184,7 @@ module GraphParsing =
           FromName = addr |> Option.map (fun a -> orEmpty a.name) |> Option.defaultValue ""
           FromAddress = addr |> Option.map (fun a -> orEmpty a.address) |> Option.defaultValue ""
           Recipients = recipientStrings m.toRecipients @ recipientStrings m.ccRecipients
+          Preview = orEmpty m.bodyPreview
           Received = parseGraphTimestamp m.receivedDateTime
           WebLink = opt m.webLink }
 
@@ -217,7 +219,7 @@ module GraphParsing =
         let filter = Uri.EscapeDataString $"receivedDateTime ge {ts} and isDraft eq false"
         $"https://graph.microsoft.com/v1.0/me/mailFolders/{Uri.EscapeDataString folderId}/messages"
         + $"?$filter={filter}"
-        + "&$select=id,subject,from,toRecipients,ccRecipients,receivedDateTime,internetMessageId,webLink,parentFolderId"
+        + "&$select=id,subject,from,toRecipients,ccRecipients,receivedDateTime,internetMessageId,bodyPreview,webLink,parentFolderId"
         + "&$orderby=receivedDateTime asc"
         + "&$top=50"
 

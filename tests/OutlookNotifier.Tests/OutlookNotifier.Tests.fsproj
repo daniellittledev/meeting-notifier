@@ -23,6 +23,8 @@
              Link="_src\EmailRules.fs" />
     <Compile Include="..\..\src\OutlookNotifier\EmailStore.fs"
              Link="_src\EmailStore.fs" />
+    <Compile Include="..\..\src\OutlookNotifier\Diagnose.fs"
+             Link="_src\Diagnose.fs" />
     <Compile Include="..\..\src\OutlookNotifier\GraphParsing.fs"
              Link="_src\GraphParsing.fs" />
     <Compile Include="..\..\src\OutlookNotifier\AlertEngine.fs"
@@ -35,6 +37,7 @@
     <Compile Include="EmailRulesTests.fs" />
     <Compile Include="EmailStoreTests.fs" />
     <Compile Include="GraphParsingTests.fs" />
+    <Compile Include="DiagnoseTests.fs" />
     <Compile Include="ReminderListTests.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
