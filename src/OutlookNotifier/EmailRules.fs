@@ -152,27 +152,57 @@ module EmailRules =
           Truncated = batch.Truncated
           Matches = matches }
 
-    /// Folder ids to scan in addition to the Inbox: the id of every folder
-    /// whose display name matches one of `includedNames` (case-insensitive,
-    /// exact name, no sub-folders — a sub-folder is only scanned when named
-    /// in its own right). The Inbox is always scanned, so naming it here is a
-    /// no-op rather than a second scan of the same folder.
+    /// Graph's well-known id for the Inbox, which is always scanned.
+    let inboxFolderId = "inbox"
+
+    let isInbox (f: MailFolder) =
+        String.Equals(f.DisplayName.Trim(), "Inbox", StringComparison.OrdinalIgnoreCase)
+
+    /// What a configured folder name resolved to.
+    type FolderResolution =
+        /// "Inbox": scanned regardless, so naming it is a no-op.
+        | AlwaysScanned
+        | Found of MailFolder list
+        | NotFound
+
+    /// Resolve each configured name (case-insensitive, exact name, no
+    /// sub-folders: a sub-folder is only scanned when named in its own
+    /// right) against the mailbox's folders. Blank names are dropped.
+    let resolveIncludedFolders
+        (folders: MailFolder list)
+        (includedNames: string list)
+        : (string * FolderResolution) list
+        =
+        let named (n: string) (f: MailFolder) =
+            String.Equals(f.DisplayName.Trim(), n, StringComparison.OrdinalIgnoreCase)
+        includedNames
+        |> List.map (fun n -> n.Trim())
+        |> List.filter hasText
+        |> List.map (fun n ->
+            let hits = folders |> List.filter (named n)
+            let resolution =
+                if hits |> List.exists isInbox then AlwaysScanned
+                elif List.isEmpty hits then NotFound
+                else Found hits
+            n, resolution)
+
+    /// Folder ids to scan in addition to the Inbox.
     let includedFolderIds
         (folders: MailFolder list)
         (includedNames: string list)
         : Set<string>
         =
-        let names = includedNames |> List.map (fun n -> n.Trim()) |> List.filter hasText
-        let isInbox (f: MailFolder) =
-            String.Equals(f.DisplayName.Trim(), "Inbox", StringComparison.OrdinalIgnoreCase)
-        let nameMatches (f: MailFolder) =
-            names
-            |> List.exists (fun n ->
-                String.Equals(f.DisplayName.Trim(), n, StringComparison.OrdinalIgnoreCase))
-        folders
-        |> List.filter (fun f -> nameMatches f && not (isInbox f))
-        |> List.map (fun f -> f.FolderId)
+        resolveIncludedFolders folders includedNames
+        |> List.collect (fun (_, r) ->
+            match r with
+            | Found fs -> fs |> List.map (fun f -> f.FolderId)
+            | AlwaysScanned | NotFound -> [])
         |> Set.ofList
+
+    /// Every folder a poll fetches, Inbox first. Shared by the poller and
+    /// `--diagnose` so the diagnostic always mirrors what is polled.
+    let scannedFolderIds (included: Set<string>) : string list =
+        inboxFolderId :: Set.toList included
 
     /// Polling cursor. `Since` is the receivedDateTime lower bound for the
     /// next fetch; `Seen` holds every email already evaluated (with its

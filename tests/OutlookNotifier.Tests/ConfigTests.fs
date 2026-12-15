@@ -120,8 +120,13 @@ let ``sanitize replaces null rule fields with empty strings`` () =
 let ``parseRules reads a rules array and cleans it up`` () =
     let rules =
         Config.parseRules """[ { "name": "Reviews", "from": "notifications@github.com", "bodyContains": "requested your review on" } ]"""
-    rules |> Array.map (fun r -> r.Name, r.BodyContains, r.SubjectContains, r.Disabled)
-    |> should equal [| "Reviews", "requested your review on", "", false |]
+    rules |> Result.map (Array.map (fun r -> r.Name, r.BodyContains, r.SubjectContains, r.Disabled))
+    |> should equal (Ok [| "Reviews", "requested your review on", "", false |] : Result<_, string>)
+
+[<Fact>]
+let ``parseRules rejects a whole config object instead of throwing`` () =
+    Config.parseRules """{ "emailRules": [] }""" |> Result.isError |> should be True
+    Config.parseRules "null" |> Result.isError |> should be True
 
 [<Fact>]
 let ``sanitize defaults a missing email lookback`` () =

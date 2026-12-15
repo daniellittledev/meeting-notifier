@@ -22,8 +22,23 @@ let ``folderPaths spells out each folder's ancestors`` () =
 [<Fact>]
 let ``report flags a configured folder that doesn't exist`` () =
     let diagnosis = { Folders = folders; ScannedFolders = [] }
-    Diagnose.report [] [ "Github Notifications" ] DateTimeOffset.Now diagnosis
+    Diagnose.report "configured" [] [ "Github Notifications" ] DateTimeOffset.Now diagnosis
     |> should haveSubstring "\"Github Notifications\" -> NOT FOUND"
+
+[<Fact>]
+let ``report calls a configured Inbox always scanned, not missing`` () =
+    let diagnosis = { Folders = folders; ScannedFolders = [] }
+    let text = Diagnose.report "configured" [] [ "Inbox"; "GitHub" ] DateTimeOffset.Now diagnosis
+    text |> should haveSubstring "\"Inbox\" -> Inbox (always scanned)"
+    text |> should haveSubstring "\"GitHub\" -> Inbox/GitHub"
+    text |> should haveSubstring "Inbox/GitHub  <- scanned"
+    text |> should haveSubstring "  Inbox  <- always scanned"
+
+[<Fact>]
+let ``report names where its rules came from`` () =
+    let diagnosis = { Folders = folders; ScannedFolders = [] }
+    Diagnose.report "from C:\\rules.json" [] [] DateTimeOffset.Now diagnosis
+    |> should haveSubstring "Rules: from C:\\rules.json"
 
 [<Fact>]
 let ``report shows which rule criterion failed for each email`` () =
@@ -36,6 +51,6 @@ let ``report shows which rule criterion failed for each email`` () =
           SubjectContains = ""; BodyContains = "requested your review on"
           SubjectExcludesPrefix = ""; Disabled = false }
     let diagnosis = { Folders = folders; ScannedFolders = [ "gh", Ok([ email ], false) ] }
-    let text = Diagnose.report [ rule ] [ "GitHub" ] DateTimeOffset.Now diagnosis
+    let text = Diagnose.report "configured" [ rule ] [ "GitHub" ] DateTimeOffset.Now diagnosis
     text |> should haveSubstring "== Inbox/GitHub: 1 emails, 0 match an enabled rule"
     text |> should haveSubstring "no match Reviews: + From notifications@github.com; - Body requested your review on"

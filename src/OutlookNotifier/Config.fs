@@ -213,9 +213,13 @@ module Config =
     /// Parse a JSON array of rules (the shape of `emailRules`), cleaned up
     /// the same way as the config's own rules. Lets `--diagnose` try rules
     /// without touching the live config.
-    let parseRules (json: string) : EmailRule[] =
-        let rules = JsonSerializer.Deserialize<EmailRule[]>(json, jsonOptions ())
-        (sanitize { defaults with EmailRules = rules }).EmailRules
+    let parseRules (json: string) : Result<EmailRule[], string> =
+        try
+            let rules = JsonSerializer.Deserialize<EmailRule[]>(json, jsonOptions ())
+            if isNull rules then Error "expected a JSON array of rules"
+            else Ok (sanitize { defaults with EmailRules = rules }).EmailRules
+        with :? JsonException as ex ->
+            Error $"expected a JSON array of rules (the shape of emailRules): {ex.Message}"
 
     let save (cfg: AppConfig) : unit =
         ensureDir ()

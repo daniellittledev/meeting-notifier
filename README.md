@@ -167,7 +167,8 @@ then every email in the window with its sender, To/Cc, body preview and, for
 each rule, which criteria passed (`+`) or failed (`-`). Pass a number of
 hours (default 24) and optionally `--rules file.json` (an `emailRules`-shaped
 array) to try rules without touching your config. The report is also saved to
-`%APPDATA%\OutlookNotifier\diagnose.txt`.
+`%LOCALAPPDATA%\OutlookNotifier\diagnose.txt` (local, not roaming, since it
+holds mail content; it's overwritten on each run).
 
 ```powershell
 # The installed exe lives under %LOCALAPPDATA%\<install folder>\current

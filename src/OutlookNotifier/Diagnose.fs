@@ -28,7 +28,10 @@ module Diagnose =
             |> String.concat "; "
         sprintf "    %-8s %s%s: %s" verdict (EmailRules.label rule) state checks
 
+    /// `rulesSource` says where `rules` came from, so a report run against
+    /// a trial rules file can't be mistaken for one of the live rules.
     let report
+        (rulesSource: string)
         (rules: Config.EmailRule list)
         (includedNames: string list)
         (since: DateTimeOffset)
@@ -40,22 +43,26 @@ module Diagnose =
         let paths = folderPaths diagnosis.Folders
         let included = EmailRules.includedFolderIds diagnosis.Folders includedNames
         line (sprintf "Mail received since %s (local time)" (since.LocalDateTime.ToString "yyyy-MM-dd HH:mm"))
+        line (sprintf "Rules: %s" rulesSource)
         line ""
         line (sprintf "Configured folders: %s" (if List.isEmpty includedNames then "(none, Inbox only)" else String.Join(", ", includedNames)))
-        for name in includedNames do
-            let hits =
-                diagnosis.Folders
-                |> List.filter (fun f -> Set.contains f.FolderId included
-                                         && String.Equals(f.DisplayName.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase))
-            match hits with
-            | [] -> line (sprintf "  \"%s\" -> NOT FOUND among %d folders" name (List.length diagnosis.Folders))
-            | fs -> for f in fs do line (sprintf "  \"%s\" -> %s" name (Map.find f.FolderId paths))
+        for (name, resolution) in EmailRules.resolveIncludedFolders diagnosis.Folders includedNames do
+            match resolution with
+            | EmailRules.AlwaysScanned -> line (sprintf "  \"%s\" -> Inbox (always scanned)" name)
+            | EmailRules.NotFound -> line (sprintf "  \"%s\" -> NOT FOUND among %d folders" name (List.length diagnosis.Folders))
+            | EmailRules.Found fs -> for f in fs do line (sprintf "  \"%s\" -> %s" name (Map.find f.FolderId paths))
         line ""
         line "All folders:"
+        let scanMark (f: MailFolder) =
+            if EmailRules.isInbox f then "  <- always scanned"
+            elif Set.contains f.FolderId included then "  <- scanned"
+            else ""
         for f in diagnosis.Folders |> List.sortBy (fun f -> Map.find f.FolderId paths) do
-            line (sprintf "  %s%s" (Map.find f.FolderId paths) (if Set.contains f.FolderId included then "  <- scanned" else ""))
+            line (sprintf "  %s%s" (Map.find f.FolderId paths) (scanMark f))
         for (folderId, result) in diagnosis.ScannedFolders do
-            let name = if folderId = "inbox" then "Inbox" else Map.tryFind folderId paths |> Option.defaultValue folderId
+            let name =
+                if folderId = EmailRules.inboxFolderId then "Inbox"
+                else Map.tryFind folderId paths |> Option.defaultValue folderId
             line ""
             match result with
             | Error msg -> line (sprintf "== %s: FETCH FAILED: %s" name msg)

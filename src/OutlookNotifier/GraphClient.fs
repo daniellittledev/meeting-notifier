@@ -247,7 +247,7 @@ module GraphClient =
                                                 else watermark
                                             return! loop rest (emails @ these) (truncated || pageTruncated) watermark'
                                 }
-                            return! loop ("inbox" :: Set.toList includedIds) [] false None
+                            return! loop (EmailRules.scannedFolderIds includedIds) [] false None
                     with ex ->
                         return Error ex.Message
                 }
@@ -269,7 +269,7 @@ module GraphClient =
                 | Ok folders ->
                     let included = EmailRules.includedFolderIds folders includedNames
                     let! scanned =
-                        "inbox" :: Set.toList included
+                        EmailRules.scannedFolderIds included
                         |> List.map (fun id ->
                             async {
                                 let! r = fetchFolderMessages http accessToken since id
