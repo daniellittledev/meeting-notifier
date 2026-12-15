@@ -26,6 +26,7 @@
     <Compile Include="Config.fs" />
     <Compile Include="EmailRules.fs" />
     <Compile Include="EmailStore.fs" />
+    <Compile Include="Diagnose.fs" />
     <Compile Include="Auth.fs" />
     <Compile Include="GraphParsing.fs" />
     <Compile Include="GraphClient.fs" />

@@ -9,11 +9,11 @@ open OutlookNotifier.Domain
 let private now = DateTimeOffset(2026, 4, 15, 10, 0, 0, TimeSpan.Zero)
 
 let private rule name from subject : Config.EmailRule =
-    { Name = name; From = from; RecipientContains = ""; SubjectContains = subject
+    { Name = name; From = from; RecipientContains = ""; SubjectContains = subject; BodyContains = ""
       SubjectExcludesPrefix = ""; Disabled = false }
 
 let private recipientRule recipient : Config.EmailRule =
-    { Name = ""; From = ""; RecipientContains = recipient; SubjectContains = ""
+    { Name = ""; From = ""; RecipientContains = recipient; SubjectContains = ""; BodyContains = ""
       SubjectExcludesPrefix = ""; Disabled = false }
 
 let private email id fromName fromAddress subject (received: DateTimeOffset) =
@@ -22,6 +22,7 @@ let private email id fromName fromAddress subject (received: DateTimeOffset) =
       FromName = fromName
       FromAddress = fromAddress
       Recipients = []
+      Preview = ""
       Received = received
       WebLink = None }
 
@@ -86,7 +87,7 @@ let ``recipientContains does not match when no recipient contains it`` () =
 [<Fact>]
 let ``recipient and subject together both must match`` () =
     let r subject : Config.EmailRule =
-        { Name = ""; From = ""; RecipientContains = "approval_requested"; SubjectContains = subject
+        { Name = ""; From = ""; RecipientContains = "approval_requested"; SubjectContains = subject; BodyContains = ""
           SubjectExcludesPrefix = ""; Disabled = false }
     EmailRules.matches (r "deployment review") deployApproval |> should be True
     EmailRules.matches (r "merged") deployApproval |> should be False
@@ -318,3 +319,36 @@ let ``dryRun only calls unsurfaced mail behind the cursor a miss when a live rul
         (EmailRules.dryRun poller [ github ] batch).Matches |> List.map (fun m -> m.Status)
     statusWith [ github ] |> should equal [ EmailRules.Missed ]
     statusWith [] |> should equal [ EmailRules.RuleNotLive ]
+
+// ----- body matching: GitHub threads every PR notification under one "Re:"
+// subject and keeps review_requested in Cc on all of them, so only the body
+// tells a fresh review request from a later comment.
+
+let private githubThread preview =
+    { email "t1" "Tom" "notifications@github.com" "Re: [org/repo] Fix it (PR #7)" now with
+        Recipients = [ "Review requested"; "review_requested@noreply.github.com" ]
+        Preview = preview }
+
+let private reviewRequests : Config.EmailRule =
+    { rule "Reviews" "notifications@github.com" "" with
+        RecipientContains = "review_requested@noreply.github.com"
+        BodyContains = "requested your review on, requested review from" }
+
+[<Fact>]
+let ``body matches a direct or team review request in a reply thread`` () =
+    EmailRules.matches reviewRequests (githubThread "@tom requested your review on: org/repo#7") |> should be True
+    EmailRules.matches reviewRequests (githubThread "@tom requested review from @org/sre on: org/repo#7") |> should be True
+
+[<Fact>]
+let ``body skips later comments on the same review thread`` () =
+    EmailRules.matches reviewRequests (githubThread "@tom commented on this pull request.") |> should be False
+
+[<Fact>]
+let ``a body-only rule is active`` () =
+    EmailRules.isActive { rule "" "" "" with BodyContains = "requested your review" } |> should be True
+
+[<Fact>]
+let ``explain lists each set criterion with its result`` () =
+    EmailRules.explain reviewRequests (githubThread "@tom commented on this pull request.")
+    |> List.map (fun c -> c.Criterion, c.Passed)
+    |> should equal [ "From", true; "To/Cc", true; "Body", false ]

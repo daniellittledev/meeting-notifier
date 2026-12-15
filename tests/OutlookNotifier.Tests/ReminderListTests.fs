@@ -65,6 +65,7 @@ let private emailAlert id subject =
           FromName = "GitHub"
           FromAddress = "notifications@github.com"
           Recipients = []
+          Preview = ""
           Received = now
           WebLink = Some "https://outlook/msg" }
       RuleName = "PR reviews" }

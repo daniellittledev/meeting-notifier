@@ -15,6 +15,7 @@ let private alert id (received: DateTimeOffset) =
           FromName = "GitHub"
           FromAddress = "notifications@github.com"
           Recipients = []
+          Preview = ""
           Received = received
           WebLink = Some("https://outlook/" + id) }
       RuleName = "PR reviews" }

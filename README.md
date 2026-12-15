@@ -105,7 +105,8 @@ and other things where someone is waiting on you:
 
 ```json
 "emailRules": [
-  { "name": "PR reviews", "from": "notifications@github.com", "subjectContains": "requested your review" },
+  { "name": "PR reviews", "from": "notifications@github.com", "recipientContains": "review_requested@noreply.github.com",
+    "bodyContains": "requested your review on, requested review from" },
   { "name": "Deploy approvals", "recipientContains": "approval_requested@noreply.github.com" },
   { "name": "Azure DevOps", "from": "azuredevops@microsoft.com" },
   { "name": "My team's PRs", "from": "Tom Dullemond, Adam Grande", "subjectExcludesPrefix": "Re:, Fwd:" },
@@ -123,7 +124,14 @@ and other things where someone is waiting on you:
   `review_requested@noreply.github.com` — so this is how you single those
   out. (GitHub's reason addresses never appear in `from`.)
 - `subjectContains` — partial, case-insensitive match against the subject.
-- `from`, `recipientContains` and `subjectContains` each take a
+- `bodyContains` — partial, case-insensitive match against the start of the
+  body (about the first 255 characters). Use this for GitHub review
+  requests: GitHub threads every notification for a PR under one
+  `Re: [repo] Title (PR #n)` subject and keeps `review_requested` in Cc on
+  all of them, so only the body ("requested your review on", or "requested
+  review from @org/team") separates a new request from later comments. Don't
+  pair it with `subjectExcludesPrefix: "Re:"`, which drops them all.
+- `from`, `recipientContains`, `subjectContains` and `bodyContains` each take a
   comma-separated list that matches when **any** one term hits — handy when
   two senders share an address but differ by name (both GitHub authors send
   from `notifications@github.com`).
@@ -151,6 +159,20 @@ pending, checked off, *missed* (the live app scanned past it without
 surfacing it), not polled yet, or *rule not live* (the rule is off or was
 changed since startup). Only scanned folders are searched, so if an email
 you expected doesn't appear at all, it's in a folder that isn't scanned.
+
+For a fuller picture, run the app from a terminal with `--diagnose`. It signs
+in silently with the cached account (run the app normally once first), raises
+no reminders, and prints the folder tree with the scanned folders marked,
+then every email in the window with its sender, To/Cc, body preview and, for
+each rule, which criteria passed (`+`) or failed (`-`). Pass a number of
+hours (default 24) and optionally `--rules file.json` (an `emailRules`-shaped
+array) to try rules without touching your config. The report is also saved to
+`%APPDATA%\OutlookNotifier\diagnose.txt`.
+
+```powershell
+# The installed exe lives under %LOCALAPPDATA%\<install folder>\current
+& (Get-Process OutlookNotifier).Path --diagnose 72 --rules .\rules.json | Out-Host
+```
 
 - `emailIncludedFolders` — extra folders to scan in addition to the Inbox,
   by display name (case-insensitive), e.g. `["Archive", "Newsletters"]`. A

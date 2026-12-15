@@ -77,6 +77,12 @@ module Domain =
           /// reveals. Empty for emails rebuilt from the saved store, where
           /// matching has already happened.
           Recipients: string list
+          /// The start of the plain-text body (Graph's bodyPreview, ~255
+          /// chars). GitHub states the actual event here ("requested your
+          /// review on"), which subject and reason address can't tell apart
+          /// from later comments on the same thread. Empty for emails rebuilt
+          /// from the saved store.
+          Preview: string
           Received: DateTimeOffset
           WebLink: string option }
 
@@ -108,3 +114,10 @@ module Domain =
         { Emails: Email list
           Truncated: bool
           NewestReceived: DateTimeOffset option }
+
+    /// Everything the poller would see over one window, laid bare for the
+    /// `--diagnose` command: the whole folder tree and each scanned folder's
+    /// mail (folder id, then its emails and whether paging was cut short).
+    type MailDiagnosis =
+        { Folders: MailFolder list
+          ScannedFolders: (string * Result<Email list * bool, string>) list }

@@ -105,6 +105,7 @@ let ``parseMessagesPage maps sender, received time, link and folder`` () =
                 "ccRecipients": [ { "emailAddress": { "name": "Approval requested", "address": "approval_requested@noreply.github.com" } } ],
                 "receivedDateTime": "2026-04-15T10:05:00Z",
                 "internetMessageId": "<msg-abc@github.com>",
+                "bodyPreview": "@octocat requested your review on: org/repo#42",
                 "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk1",
                 "parentFolderId": "inbox-id" } ],
             "@odata.nextLink": "https://graph.microsoft.com/next" }"""
@@ -124,6 +125,7 @@ let ``parseMessagesPage maps sender, received time, link and folder`` () =
           "Approval requested"; "approval_requested@noreply.github.com" ]
     e.Received |> should equal (DateTimeOffset(2026, 4, 15, 10, 5, 0, TimeSpan.Zero))
     e.WebLink |> should equal (Some "https://outlook.office365.com/owa/?ItemID=AAMk1")
+    e.Preview |> should equal "@octocat requested your review on: org/repo#42"
 
 [<Fact>]
 let ``parseMessagesPage tolerates a missing sender and subject`` () =
@@ -134,6 +136,7 @@ let ``parseMessagesPage tolerates a missing sender and subject`` () =
     e.Subject |> should equal "(no subject)"
     e.FromAddress |> should equal ""
     e.Recipients |> should be Empty
+    e.Preview |> should equal ""
     e.WebLink |> should equal None
 
 [<Fact>]

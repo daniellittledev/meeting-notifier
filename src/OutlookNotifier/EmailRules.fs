@@ -33,6 +33,7 @@ module EmailRules =
         not (List.isEmpty (terms rule.From))
         || not (List.isEmpty (terms rule.RecipientContains))
         || not (List.isEmpty (terms rule.SubjectContains))
+        || not (List.isEmpty (terms rule.BodyContains))
 
     let activeRules (rules: Config.EmailRule seq) : Config.EmailRule list =
         rules |> Seq.filter isActive |> List.ofSeq
@@ -43,26 +44,35 @@ module EmailRules =
     let enabledRules (rules: Config.EmailRule seq) : Config.EmailRule list =
         rules |> Seq.filter (fun r -> isActive r && isEnabled r) |> List.ofSeq
 
-    /// Does `email` satisfy `rule`? Each criterion that's set must match;
-    /// unset criteria are ignored. A criterion is a comma-separated list of
-    /// case-insensitive partial matches that passes when any one term hits.
-    let matches (rule: Config.EmailRule) (email: Email) : bool =
-        let anyTerm (criterion: string) (hit: string -> bool) =
+    /// One set criterion of a rule and whether `email` passes it.
+    type CriterionCheck =
+        { Criterion: string
+          Terms: string list
+          Passed: bool }
+
+    /// Each criterion `rule` sets, checked against `email`. A criterion is a
+    /// comma-separated list of case-insensitive partial matches that passes
+    /// when any one term hits; the subject exclusion passes when no prefix
+    /// starts the subject. Unset criteria are left out.
+    let explain (rule: Config.EmailRule) (email: Email) : CriterionCheck list =
+        let check name criterion (passes: string list -> bool) =
             match terms criterion with
-            | [] -> true
-            | ts -> ts |> List.exists hit
-        let fromOk =
-            anyTerm rule.From (fun t ->
-                containsCI t email.FromAddress || containsCI t email.FromName)
-        let recipientOk =
-            anyTerm rule.RecipientContains (fun t ->
-                email.Recipients |> List.exists (containsCI t))
-        let subjectOk =
-            anyTerm rule.SubjectContains (fun t -> containsCI t email.Subject)
-        let notExcluded =
-            terms rule.SubjectExcludesPrefix
-            |> List.forall (fun p -> not (startsWithCI p email.Subject))
-        isActive rule && fromOk && recipientOk && subjectOk && notExcluded
+            | [] -> None
+            | ts -> Some { Criterion = name; Terms = ts; Passed = passes ts }
+        [ check "From" rule.From (List.exists (fun t ->
+              containsCI t email.FromAddress || containsCI t email.FromName))
+          check "To/Cc" rule.RecipientContains (List.exists (fun t ->
+              email.Recipients |> List.exists (containsCI t)))
+          check "Subject" rule.SubjectContains (List.exists (fun t -> containsCI t email.Subject))
+          check "Body" rule.BodyContains (List.exists (fun t -> containsCI t email.Preview))
+          check "Skip subject prefix" rule.SubjectExcludesPrefix (List.forall (fun p ->
+              not (startsWithCI p email.Subject))) ]
+        |> List.choose id
+
+    /// Does `email` satisfy `rule`? Every criterion that's set must pass;
+    /// a rule with no matching criterion matches nothing.
+    let matches (rule: Config.EmailRule) (email: Email) : bool =
+        isActive rule && explain rule email |> List.forall (fun c -> c.Passed)
 
     /// The label shown for a rule: its name, or a summary of its criteria.
     let label (rule: Config.EmailRule) : string =
@@ -71,6 +81,7 @@ module EmailRules =
             [ (if hasText rule.From then Some(rule.From.Trim()) else None)
               (if hasText rule.RecipientContains then Some(sprintf "to/cc %s" (rule.RecipientContains.Trim())) else None)
               (if hasText rule.SubjectContains then Some(sprintf "\"%s\"" (rule.SubjectContains.Trim())) else None)
+              (if hasText rule.BodyContains then Some(sprintf "body \"%s\"" (rule.BodyContains.Trim())) else None)
               (if hasText rule.SubjectExcludesPrefix then Some(sprintf "not %s" (rule.SubjectExcludesPrefix.Trim())) else None) ]
             |> List.choose id
             |> String.concat " · "

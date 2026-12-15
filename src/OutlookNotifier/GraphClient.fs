@@ -111,6 +111,47 @@ module GraphClient =
     /// Upper bound on folders walked, purely defensive.
     let private maxFolders = 2000
 
+    /// Every folder in the mailbox (breadth-first over childFolders).
+    let private fetchFolderTree (http: HttpClient) accessToken : Async<Result<MailFolder list, HttpError>> =
+        let fetchLevel url =
+            fetchAllPages
+                (fun u -> getBody http accessToken [] u |> asyncMap (parsed parseFoldersPage))
+                url
+        let rec walk (acc: MailFolder list) (pending: string list) =
+            async {
+                match pending with
+                | [] -> return Ok acc
+                | _ when List.length acc >= maxFolders -> return Ok acc
+                | parentId :: rest ->
+                    let! level = fetchLevel (buildChildFoldersUrl parentId)
+                    match level with
+                    | Error e -> return Error e
+                    | Ok(items, _) ->
+                        let withKids = items |> List.filter (fun (_, n) -> n > 0) |> List.map (fun (f, _) -> f.FolderId)
+                        return! walk (acc @ List.map fst items) (rest @ withKids)
+            }
+        async {
+            let! top = fetchLevel (buildFoldersUrl ())
+            match top with
+            | Error e -> return Error e
+            | Ok(items, _) ->
+                let withKids = items |> List.filter (fun (_, n) -> n > 0) |> List.map (fun (f, _) -> f.FolderId)
+                return! walk (List.map fst items) withKids
+        }
+
+    /// Every message in one folder received since `since`, oldest first,
+    /// and whether paging was cut short.
+    // No `Prefer: IdType="ImmutableId"` header on mail requests: it makes
+    // Graph return a webLink OWA can't open ("this message might have been
+    // moved or deleted"), breaking the reminder's Open button. De-duplication
+    // across folder moves instead rides on each message's RFC Message-ID (see
+    // GraphParsing.messageToDomain), which needs no special header.
+    let private fetchFolderMessages (http: HttpClient) accessToken (since: DateTimeOffset) (folderId: string) =
+        fetchAllPages
+            (fun url -> getBody http accessToken [] url |> asyncMap (parsed parseMessagesPage))
+            (buildMessagesUrl folderId since)
+        |> asyncMap (Result.map (fun (pairs, truncated) -> List.map snd pairs, truncated))
+
     type GraphMailSource(http: HttpClient, token: Auth.TokenProvider, includedNames: string list) =
         // The resolved ids of the explicitly-included folders and when they
         // were resolved, cached so the folder tree isn't re-walked every poll.
@@ -122,12 +163,6 @@ module GraphClient =
         // poll.
         let mutable interactiveTried = false
 
-        // No `Prefer: IdType="ImmutableId"`: that header makes Graph return a
-        // webLink OWA can't open ("this message might have been moved or
-        // deleted"), breaking the reminder's Open button. De-duplication across
-        // folder moves instead rides on each message's RFC Message-ID (see
-        // GraphParsing.messageToDomain), which needs no special header.
-        let mailHeaders = []
 
         let acquireToken () =
             async {
@@ -151,34 +186,6 @@ module GraphClient =
                         return! token.GetTokenFor(Auth.mailScopes, true)
             }
 
-        /// Every folder in the mailbox (breadth-first over childFolders).
-        let fetchFolderTree accessToken : Async<Result<MailFolder list, HttpError>> =
-            let fetchLevel url =
-                fetchAllPages
-                    (fun u -> getBody http accessToken mailHeaders u |> asyncMap (parsed parseFoldersPage))
-                    url
-            let rec walk (acc: MailFolder list) (pending: string list) =
-                async {
-                    match pending with
-                    | [] -> return Ok acc
-                    | _ when List.length acc >= maxFolders -> return Ok acc
-                    | parentId :: rest ->
-                        let! level = fetchLevel (buildChildFoldersUrl parentId)
-                        match level with
-                        | Error e -> return Error e
-                        | Ok(items, _) ->
-                            let withKids = items |> List.filter (fun (_, n) -> n > 0) |> List.map (fun (f, _) -> f.FolderId)
-                            return! walk (acc @ List.map fst items) (rest @ withKids)
-                }
-            async {
-                let! top = fetchLevel (buildFoldersUrl ())
-                match top with
-                | Error e -> return Error e
-                | Ok(items, _) ->
-                    let withKids = items |> List.filter (fun (_, n) -> n > 0) |> List.map (fun (f, _) -> f.FolderId)
-                    return! walk (List.map fst items) withKids
-            }
-
         /// Ids of the explicitly-included folders, beyond the always-scanned
         /// Inbox. Empty when nothing is configured, which skips the folder
         /// walk entirely so the common case makes no extra Graph calls.
@@ -189,7 +196,7 @@ module GraphClient =
                     match includedCache with
                     | Some(ids, at) when DateTimeOffset.Now - at < folderRefresh -> return Ok ids
                     | _ ->
-                        let! tree = fetchFolderTree accessToken
+                        let! tree = fetchFolderTree http accessToken
                         match tree with
                         | Ok folders ->
                             let ids = EmailRules.includedFolderIds folders includedNames
@@ -212,10 +219,7 @@ module GraphClient =
                         match included with
                         | Error(_, msg) -> return Error $"resolving mail folders failed: {msg}"
                         | Ok includedIds ->
-                            let fetchFolder folderId =
-                                fetchAllPages
-                                    (fun url -> getBody http accessToken mailHeaders url |> asyncMap (parsed parseMessagesPage))
-                                    (buildMessagesUrl folderId since)
+                            let fetchFolder = fetchFolderMessages http accessToken since
                             let newestOf (emails: Email list) =
                                 emails
                                 |> List.fold (fun acc e -> Some(match acc with Some a -> max a e.Received | None -> e.Received)) None
@@ -234,8 +238,7 @@ module GraphClient =
                                         let! page = fetchFolder folderId
                                         match page with
                                         | Error(_, msg) -> return Error msg
-                                        | Ok(pairs, pageTruncated) ->
-                                            let these = pairs |> List.map snd
+                                        | Ok(these, pageTruncated) ->
                                             let watermark' =
                                                 if pageTruncated then
                                                     match newestOf these with
@@ -248,3 +251,32 @@ module GraphClient =
                     with ex ->
                         return Error ex.Message
                 }
+
+    /// Read-only and silent: never prompts for sign-in.
+    let diagnoseMail
+        (http: HttpClient)
+        (token: Auth.TokenProvider)
+        (includedNames: string list)
+        (since: DateTimeOffset)
+        : Async<Result<MailDiagnosis, string>>
+        =
+        async {
+            try
+                let! accessToken = token.GetTokenFor(Auth.mailScopes, false)
+                let! tree = fetchFolderTree http accessToken
+                match tree with
+                | Error(_, msg) -> return Error $"reading the folder tree failed: {msg}"
+                | Ok folders ->
+                    let included = EmailRules.includedFolderIds folders includedNames
+                    let! scanned =
+                        "inbox" :: Set.toList included
+                        |> List.map (fun id ->
+                            async {
+                                let! r = fetchFolderMessages http accessToken since id
+                                return id, r |> Result.mapError snd
+                            })
+                        |> Async.Sequential
+                    return Ok { Folders = folders; ScannedFolders = List.ofArray scanned }
+            with ex ->
+                return Error ex.Message
+        }
