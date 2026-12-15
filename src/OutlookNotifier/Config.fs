@@ -30,7 +30,11 @@ module Config =
           /// Reply/forward prefixes to skip, comma-separated (e.g. "Re:, Fwd:").
           /// A match is rejected when the subject starts with any listed term.
           /// This only narrows a rule; it never makes one active on its own.
-          SubjectExcludesPrefix: string }
+          SubjectExcludesPrefix: string
+          /// Parks a rule without deleting it: a disabled rule never raises a
+          /// reminder but can still be dry-run. Negative so a rule saved before
+          /// this existed (missing key, so false) stays enabled.
+          Disabled: bool }
 
     [<CLIMutable>]
     type AppConfig =
@@ -50,9 +54,11 @@ module Config =
           /// Rules for emails to surface as reminders. Empty disables email
           /// polling entirely (and the Mail.Read permission isn't requested).
           EmailRules: EmailRule[]
-          /// How far back to look for matching emails when the app starts,
-          /// so reminders that arrived just before a restart aren't lost.
-          EmailLookbackMinutes: int
+          /// How many hours back every startup scans for matching emails, on
+          /// top of resuming from the saved cursor, so mail that landed
+          /// overnight or while the app was closed is always picked up.
+          /// Already-surfaced mail is de-duplicated, so re-scanning is safe.
+          EmailLookbackHours: int
           /// Extra folders (by display name, case-insensitive) to scan for
           /// reminders in addition to the Inbox. Empty means Inbox only. A
           /// sub-folder is only scanned when it's named here in its own right.
@@ -83,6 +89,10 @@ module Config =
         let root = Environment.GetFolderPath Environment.SpecialFolder.ApplicationData
         Path.Combine(root, "MeetingNotifier")
 
+    /// The look-back is a safety re-scan on top of the cursor, so it needn't
+    /// reach far; capping it keeps a startup re-scan cheap.
+    let maxEmailLookbackHours = 72
+
     let private defaults : AppConfig =
         { ClientId = ""
           TenantId = ""
@@ -94,7 +104,7 @@ module Config =
           SoundOnFinalOnly = false
           Volume = 70
           EmailRules = [||]
-          EmailLookbackMinutes = 60
+          EmailLookbackHours = 24
           EmailIncludedFolders = [||]
           TrayClickOpensSettings = true
           EmailSoundEnabled = false
@@ -165,24 +175,26 @@ module Config =
                   From = orEmpty r.From
                   RecipientContains = orEmpty r.RecipientContains
                   SubjectContains = orEmpty r.SubjectContains
-                  SubjectExcludesPrefix = orEmpty r.SubjectExcludesPrefix })
-        // A missing field deserialises to 0, so treat non-positive as "use
-        // the default" rather than "no lookback".
+                  SubjectExcludesPrefix = orEmpty r.SubjectExcludesPrefix
+                  Disabled = r.Disabled })
+        // A missing field deserialises to 0 (including configs that predate
+        // hours and still carry emailLookbackMinutes), so treat non-positive
+        // as "use the default" rather than "no lookback".
         let lookback =
-            if cfg.EmailLookbackMinutes <= 0 then defaults.EmailLookbackMinutes
-            else cfg.EmailLookbackMinutes
+            if cfg.EmailLookbackHours <= 0 then defaults.EmailLookbackHours
+            else min maxEmailLookbackHours cfg.EmailLookbackHours
         { cfg with
             FinalReminderMinutes = finalMinutes
             PollIntervalSeconds = poll
             Volume = volume
             // A missing field deserialises to 0. The email chime is muted with
             // its own toggle rather than a zero volume, so non-positive means
-            // "use the default", like EmailLookbackMinutes.
+            // "use the default", like EmailLookbackHours.
             EmailVolume =
                 if cfg.EmailVolume <= 0 then defaults.EmailVolume
                 else min 100 cfg.EmailVolume
             EmailRules = rules
-            EmailLookbackMinutes = lookback
+            EmailLookbackHours = lookback
             EmailIncludedFolders =
                 (if isNull cfg.EmailIncludedFolders then [||] else cfg.EmailIncludedFolders)
                 |> Array.filter (String.IsNullOrWhiteSpace >> not)

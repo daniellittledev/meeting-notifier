@@ -57,8 +57,7 @@ module TrayApp =
         let mutable cfg = cfg
         let mutable state = AlertState.empty
         let mutable lastSnapshot : Meeting list = []
-        let emailRules = EmailRules.activeRules cfg.EmailRules
-        let rulesSignature = EmailStore.rulesSignature cfg.EmailRules
+        let emailRules = EmailRules.enabledRules cfg.EmailRules
         // Pending / checked-off emails and the cursor survive restarts.
         let mutable emailStore =
             if Option.isSome mailSource then
@@ -66,15 +65,11 @@ module TrayApp =
             else EmailStore.empty
         // What's on disk, so saves only happen when something meaningful changed.
         let mutable savedEmailStore = emailStore
-        // Start the first poll from the saved cursor, but look back over the
-        // whole window if the rules changed while the app was closed, so a
-        // newly-added rule catches mail that arrived before it existed.
+        // Start the first poll at least a full look-back ago, so mail that
+        // landed overnight or before a rule existed is still caught.
         let mutable emailState : EmailRules.EmailState =
-            { Since = EmailStore.startSinceForRules DateTimeOffset.Now cfg.EmailLookbackMinutes rulesSignature emailStore
+            { Since = EmailStore.startSince DateTimeOffset.Now cfg.EmailLookbackHours emailStore
               Seen = Map.empty }
-        // Record the rules we're scanning against so the next launch only
-        // looks back again when they actually change.
-        do emailStore <- EmailStore.withRulesSignature rulesSignature emailStore
         // A downloaded, ready-to-apply update, once a check has found one.
         let mutable preparedUpdate
             : (Velopack.UpdateManager * Velopack.UpdateInfo) option = None
@@ -267,6 +262,23 @@ module TrayApp =
             | Dismiss ->
                 updateState (AlertEngine.markDismissed pa.Meeting.Id)
 
+        /// Scan the last `hours` of mail with `rules` without raising any
+        /// reminders, so a rule can be checked against what actually arrived.
+        let dryRunEmails (hours: int) (rules: Config.EmailRule list) =
+            async {
+                match mailSource with
+                | None ->
+                    return Error "Email isn't connected yet. Add a rule, restart the app and try again."
+                | Some mail ->
+                    let! result = mail.GetEmailsSince(DateTimeOffset.Now - TimeSpan.FromHours(float hours))
+                    let live : EmailRules.LivePoller =
+                        lock stateLock (fun () ->
+                            { Rules = emailRules
+                              Cursor = emailState.Since
+                              Surfaced = EmailStore.surfacedStatus emailStore })
+                    return result |> Result.map (EmailRules.dryRun live rules)
+            }
+
         /// Fetch new mail and surface any that match a rule. Returns the
         /// error message on failure so the status indicator can show it.
         let pollEmails (now: DateTimeOffset) : Async<string option> =
@@ -411,7 +423,8 @@ module TrayApp =
               OnReconnect = reconnect
               OnSignOut = signOut
               DeviceNames = Notifications.Audio.deviceNames
-              StatusText = fun () -> connectionText }
+              StatusText = fun () -> connectionText
+              DryRun = dryRunEmails }
 
         // Open (or focus) the Settings window, replacing the old
         // open-config.json-in-an-editor behaviour. The window is seeded with
