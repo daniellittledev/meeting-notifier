@@ -147,3 +147,20 @@ let ``sanitize trims included folders and drops blanks`` () =
 let ``sanitize replaces null included folders`` () =
     let cfg = { baseCfg with EmailIncludedFolders = null }
     (Config.sanitize cfg).EmailIncludedFolders |> should equal ([||] : string[])
+
+[<Theory>]
+[<InlineData("11111111-2222-3333-4444-555555555555")>]
+[<InlineData("  11111111-2222-3333-4444-555555555555 ")>]
+let ``isClientId accepts a GUID`` (value: string) =
+    Config.isClientId value |> should equal true
+
+[<Theory>]
+[<InlineData("")>]
+[<InlineData("eventsair.com")>]
+[<InlineData("11111111-2222-3333-4444")>]
+let ``isClientId rejects anything that isn't a GUID`` (value: string) =
+    Config.isClientId value |> should equal false
+
+[<Fact>]
+let ``isClientId rejects null`` () =
+    Config.isClientId null |> should equal false
