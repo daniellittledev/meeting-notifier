@@ -30,8 +30,8 @@ module SetupDialog =
             new Label(
                 Text =
                     "Outlook Notifier needs an Azure AD app registration to "
-                    + "read your calendar. Enter its Application (client) ID "
-                    + "and Directory (tenant) ID, or ask a teammate who has one.",
+                    + "read your calendar. Enter its client and tenant IDs, "
+                    + "or ask a teammate who has one.",
                 AutoSize = false,
                 Location = Point(16, 14),
                 Size = Size(428, 48))
