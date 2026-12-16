@@ -35,7 +35,7 @@ module SetupWindow =
         let styles = loadStyles ()
         let window =
             Window(
-                Title = "Set up Outlook Notifier",
+                Title = "Setup — Outlook Notifier",
                 Width = 480.0,
                 SizeToContent = SizeToContent.Height,
                 ResizeMode = ResizeMode.NoResize,
@@ -43,11 +43,12 @@ module SetupWindow =
         applyTheme palette window
         window.Resources.MergedDictionaries.Add styles
 
-        let heading = text "Connect your calendar" 20.0 FontWeights.SemiBold palette.Text
+        let heading = text "Connect to Microsoft 365" 20.0 FontWeights.SemiBold palette.Text
         heading.Margin <- Thickness(0.0, 0.0, 0.0, 8.0)
         let intro =
-            registrationHelp palette
-                "Enter the client and tenant IDs of your Azure AD app registration, or ask a teammate who has one. "
+            registrationHelp palette (
+                "Outlook Notifier reads your calendar and email from Microsoft 365. Enter the client and tenant IDs of "
+                + "your Microsoft Entra app registration, or ask a teammate who has one. ")
         intro.FontSize <- 14.0
         intro.Margin <- Thickness(0.0, 0.0, 0.0, 20.0)
 

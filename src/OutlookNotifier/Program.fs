@@ -126,7 +126,7 @@ module Program =
             let loaded = Config.loadOrDefault ()
 
             // First run (or a config still missing its auth IDs): collect the
-            // Azure AD values via a dialog rather than making the user hand-edit
+            // Microsoft Entra values via a dialog rather than making the user hand-edit
             // JSON. None means the user cancelled, so there's nothing to run.
             let cfgOpt =
                 if String.IsNullOrWhiteSpace loaded.ClientId

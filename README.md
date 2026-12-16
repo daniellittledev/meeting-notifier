@@ -39,7 +39,7 @@ See [Email reminders](#email-reminders).
 
 The first time you launch Outlook Notifier (or any time `clientId`/`tenantId`
 are missing), a small setup dialog asks for the **Application (client) ID**
-and **Directory (tenant) ID** of an Azure AD app registration — no JSON
+and **Directory (tenant) ID** of a Microsoft Entra app registration — no JSON
 editing required. Click **Save** and the app continues straight into
 sign-in.
 
@@ -224,7 +224,7 @@ before adding rules). Tokens are still requested separately, so a missing
 mail consent never stops meeting alerts: if the combined prompt fails (e.g.
 your tenant needs an admin to approve `Mail.Read`), the app falls back to a
 calendar-only sign-in, the tray indicator shows **Not connected** with an
-`Email:` reason, and it won't keep prompting. Use **Re-authenticate...** to try again.
+`Email:` reason, and it won't keep prompting. Use **Reconnect to Microsoft 365...** to try again.
 
 Configuration is read once at launch, so **edits only take effect after you
 restart Outlook Notifier**. The Settings menu item reminds you of this when

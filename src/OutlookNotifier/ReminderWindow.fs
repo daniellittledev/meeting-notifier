@@ -366,7 +366,7 @@ type ReminderWindow() =
             window.WindowState <- WindowState.Minimized
 
     do
-        window.Title <- "Reminders"
+        window.Title <- "Reminders — Outlook Notifier"
         window.WindowStyle <- WindowStyle.SingleBorderWindow
         // CanMinimize gives a minimize button (no maximize). The minimize
         // button pushes the window aside (reminders stay pending), while the
