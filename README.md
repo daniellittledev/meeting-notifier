@@ -43,7 +43,20 @@ and **Directory (tenant) ID** of an Azure AD app registration — no JSON
 editing required. Click **Save** and the app continues straight into
 sign-in.
 
-To get those two values, register a public-client app in the
+### Joining a team that already has a registration
+
+If a teammate already set one up, you don't need your own. Ask them for its
+**client ID** and **tenant** (the tenant can be your organisation's domain,
+such as `contoso.com`), enter both in the dialog and sign in when the browser
+opens. The IDs are stored only in your own config, never in this repo.
+
+For sign-in to work without an admin approval prompt, the registration's
+permissions should show *Granted for* your organisation in the Azure portal
+under *API permissions*.
+
+### Creating your own registration
+
+To set one up, register a public-client app in the
 [Azure portal](https://portal.azure.com) → *App registrations* → *New
 registration*:
 

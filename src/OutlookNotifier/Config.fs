@@ -156,6 +156,11 @@ module Config =
                     File.Copy(legacyCache, msalCachePath, false)
         with _ -> ()
 
+    /// An app registration's Application (client) ID is always a GUID; checking
+    /// it up front catches a bad paste before the browser opens on an error.
+    let isClientId (value: string) : bool =
+        not (isNull value) && fst (Guid.TryParse(value.Trim()))
+
     /// Pure normalisation of a freshly-deserialised config: replace nulls,
     /// default a non-positive final-reminder window, and clamp the poll
     /// interval so it's never slower than that window — otherwise a tick could

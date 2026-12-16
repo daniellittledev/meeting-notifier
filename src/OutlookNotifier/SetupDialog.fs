@@ -24,14 +24,14 @@ module SetupDialog =
                 MaximizeBox = false,
                 MinimizeBox = false,
                 ShowInTaskbar = true,
-                ClientSize = Size(460, 250))
+                ClientSize = Size(460, 270))
 
         let intro =
             new Label(
                 Text =
                     "Outlook Notifier needs an Azure AD app registration to "
-                    + "read your calendar. Enter the Application (client) ID "
-                    + "and Directory (tenant) ID from your app registration.",
+                    + "read your calendar. Enter its Application (client) ID "
+                    + "and Directory (tenant) ID, or ask a teammate who has one.",
                 AutoSize = false,
                 Location = Point(16, 14),
                 Size = Size(428, 48))
@@ -55,32 +55,47 @@ module SetupDialog =
                 Size = Size(324, 23),
                 Text = current.ClientId)
 
+        let clientHint =
+            new Label(
+                Text = "Should look like 00000000-0000-0000-0000-000000000000",
+                ForeColor = Color.Firebrick,
+                AutoSize = true,
+                Location = Point(120, 124))
+
         let tenantLabel =
-            new Label(Text = "Tenant ID:", AutoSize = true, Location = Point(16, 140))
+            new Label(Text = "Tenant ID:", AutoSize = true, Location = Point(16, 152))
         let tenantBox =
             new TextBox(
-                Location = Point(120, 136),
+                Location = Point(120, 148),
                 Size = Size(324, 23),
                 Text = current.TenantId)
+        let tenantHint =
+            new Label(
+                Text = "A GUID, or your organisation's domain, e.g. contoso.com",
+                ForeColor = SystemColors.GrayText,
+                AutoSize = true,
+                Location = Point(120, 174))
 
         let saveButton =
             new Button(
                 Text = "Save",
                 DialogResult = DialogResult.OK,
-                Location = Point(268, 204),
+                Location = Point(268, 224),
                 Size = Size(84, 30))
         let cancelButton =
             new Button(
                 Text = "Cancel",
                 DialogResult = DialogResult.Cancel,
-                Location = Point(360, 204),
+                Location = Point(360, 224),
                 Size = Size(84, 30))
 
-        // Only allow saving once both IDs are filled in.
+        // Only allow saving once the client ID is a GUID and a tenant is given.
+        // The hint stays hidden until something has been typed.
         let validate () =
+            let clientValid = Config.isClientId clientBox.Text
+            clientHint.Visible <- not (clientValid || String.IsNullOrWhiteSpace clientBox.Text)
             saveButton.Enabled <-
-                not (String.IsNullOrWhiteSpace clientBox.Text)
-                && not (String.IsNullOrWhiteSpace tenantBox.Text)
+                clientValid && not (String.IsNullOrWhiteSpace tenantBox.Text)
         clientBox.TextChanged.Add(fun _ -> validate ())
         tenantBox.TextChanged.Add(fun _ -> validate ())
         validate ()
@@ -90,8 +105,10 @@ module SetupDialog =
                helpLink :> Control
                clientLabel :> Control
                clientBox :> Control
+               clientHint :> Control
                tenantLabel :> Control
                tenantBox :> Control
+               tenantHint :> Control
                saveButton :> Control
                cancelButton :> Control |])
         form.AcceptButton <- saveButton
