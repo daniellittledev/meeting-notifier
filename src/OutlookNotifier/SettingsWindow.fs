@@ -460,7 +460,7 @@ module SettingsWindow =
                 |> List.sortBy snd
             p.Children.Add(
                 card Glyph.sync "Check for new reminders every"
-                    "How often Outlook is checked"
+                    "How often Microsoft 365 is checked"
                     (combo "Check interval" pollItems cfg.PollIntervalSeconds (fun v ->
                         change (fun c -> { c with PollIntervalSeconds = v })))
                     false) |> ignore
@@ -719,7 +719,7 @@ module SettingsWindow =
                 card Glyph.contact "Microsoft 365" (callbacks.StatusText ())
                     (ui (button "Sign out" callbacks.OnSignOut))
                     false) |> ignore
-            p.Children.Add(sectionHeader "Azure AD app registration") |> ignore
+            p.Children.Add(sectionHeader "Microsoft Entra app registration") |> ignore
             let field (label: string) (value: string) (onChange: string -> unit) =
                 // Indented like a sub-setting so the label lines up with the
                 // titles of the icon cards around it.
@@ -739,11 +739,11 @@ module SettingsWindow =
             p.Children.Add(
                 field "Directory (tenant) ID" cfg.TenantId (fun v ->
                     change (fun c -> { c with TenantId = v.Trim() }))) |> ignore
-            let help = registrationHelp palette "These come from your Azure AD app registration. "
+            let help = registrationHelp palette "These come from your Microsoft Entra app registration. "
             help.Margin <- Thickness(2.0, 4.0, 2.0, 0.0)
             p.Children.Add help |> ignore
             let reconnect =
-                card Glyph.refresh "Sign in again" "Applies new IDs and renews consent"
+                card Glyph.refresh "Reconnect to Microsoft 365" "Applies new IDs and renews consent"
                     (ui (button "Reconnect" callbacks.OnReconnect))
                     false
             reconnect.Margin <- Thickness(0.0, 16.0, 0.0, 4.0)

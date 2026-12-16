@@ -93,7 +93,7 @@ module TrayApp =
         let soundFinalOnlyItem = new ToolStripMenuItem("Only chime on final reminder")
         let checkNowItem = new ToolStripMenuItem("Check now")
         let settingsItem = new ToolStripMenuItem("Settings")
-        let reauthItem = new ToolStripMenuItem("Re-authenticate...")
+        let reconnectItem = new ToolStripMenuItem("Reconnect to Microsoft 365...")
         let updateItem = new ToolStripMenuItem("Check for updates...")
         let exitItem = new ToolStripMenuItem("Exit")
 
@@ -235,7 +235,7 @@ module TrayApp =
                                 MessageBox.Show(
                                     "An update was downloaded. Restart now to "
                                     + "apply it?",
-                                    "Outlook Notifier — update",
+                                    "Update — Outlook Notifier",
                                     MessageBoxButtons.YesNo,
                                     MessageBoxIcon.Information)
                             if restart = DialogResult.Yes then applyPreparedUpdate ()
@@ -244,7 +244,7 @@ module TrayApp =
                             updateItem.Text <- "Check for updates..."
                             MessageBox.Show(
                                 "You're running the latest version.",
-                                "Outlook Notifier — update",
+                                "Update — Outlook Notifier",
                                 MessageBoxButtons.OK,
                                 MessageBoxIcon.Information)
                             |> ignore)
@@ -479,7 +479,7 @@ module TrayApp =
 
             settingsItem.Click.Add(fun _ -> openSettings ())
 
-            reauthItem.Click.Add(fun _ -> reconnect ())
+            reconnectItem.Click.Add(fun _ -> reconnect ())
 
             updateItem.Click.Add(fun _ ->
                 match preparedUpdate with
@@ -501,7 +501,7 @@ module TrayApp =
             menu.Items.Add(soundItem :> ToolStripItem) |> ignore
             menu.Items.Add(soundFinalOnlyItem :> ToolStripItem) |> ignore
             menu.Items.Add(settingsItem :> ToolStripItem) |> ignore
-            menu.Items.Add(reauthItem :> ToolStripItem) |> ignore
+            menu.Items.Add(reconnectItem :> ToolStripItem) |> ignore
             menu.Items.Add(updateItem :> ToolStripItem) |> ignore
             menu.Items.Add(new ToolStripSeparator() :> ToolStripItem) |> ignore
             menu.Items.Add(exitItem :> ToolStripItem) |> ignore

@@ -178,7 +178,7 @@ module GraphClient =
                     elif token.ExtraConsentDeclined || interactiveTried then
                         return
                             failwith (
-                                "Mail.Read isn't consented yet. Use Re-authenticate... in the tray "
+                                "Mail.Read isn't consented yet. Use Reconnect to Microsoft 365 in the tray "
                                 + "menu, or ask an admin to grant it.")
                     else
                         // Signed in before rules existed: ask for Mail.Read once.
