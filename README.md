@@ -314,7 +314,8 @@ Program.fs          entry point, wiring
        ├─ AumidRegistration.fs Start-Menu .lnk with AUMID for toasts
        ├─ Startup.fs           HKCU Run key toggle
        ├─ Updater.fs           Velopack self-update against GitHub Releases
-       └─ SetupDialog.fs       First-run WinForms dialog for clientId/tenantId
+       ├─ Fluent.fs            Windows 11 theme shared by Settings and setup
+       └─ SetupWindow.fs       First-run window for clientId/tenantId
   └─ Domain.fs              shared records and DUs
 ```
 

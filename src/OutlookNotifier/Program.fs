@@ -131,7 +131,7 @@ module Program =
             let cfgOpt =
                 if String.IsNullOrWhiteSpace loaded.ClientId
                    || String.IsNullOrWhiteSpace loaded.TenantId then
-                    match SetupDialog.show loaded with
+                    match SetupWindow.show loaded with
                     | Some(clientId, tenantId) ->
                         let updated =
                             { loaded with ClientId = clientId; TenantId = tenantId }

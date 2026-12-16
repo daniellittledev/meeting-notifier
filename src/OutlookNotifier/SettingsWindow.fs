@@ -21,6 +21,8 @@ open Microsoft.Win32
 /// into the running app.
 module SettingsWindow =
 
+    open Fluent
+
     /// What the window needs from the host (the tray app) to apply changes and
     /// show live status.
     type Callbacks =
@@ -40,489 +42,6 @@ module SettingsWindow =
           /// reminders, to see what they would pick up.
           DryRun: int -> Config.EmailRule list -> Async<Result<EmailRules.DryRunReport, string>> }
 
-    // ----- Theme (light/dark from the Windows personalization setting) -----
-
-    type private Palette =
-        { IsDark: bool
-          WindowBg: Color
-          CardBg: Color
-          CardBorder: Color
-          Text: Color
-          Subtle: Color
-          Accent: Color
-          AccentHover: Color
-          AccentText: Color
-          ControlBg: Color
-          ControlHover: Color
-          ControlPressed: Color
-          ControlBorder: Color
-          NavHover: Color
-          NavSelected: Color
-          TrackBg: Color
-          ThumbOuter: Color
-          PopupBg: Color
-          ToggleBorder: Color
-          ScrollThumb: Color }
-
-    let private rgb (r, g, b) = Color.FromRgb(byte r, byte g, byte b)
-
-    let private darkPalette =
-        { IsDark = true
-          WindowBg = rgb (32, 32, 32)
-          CardBg = rgb (43, 43, 43)
-          CardBorder = rgb (29, 29, 29)
-          Text = rgb (255, 255, 255)
-          Subtle = rgb (200, 200, 200)
-          Accent = rgb (96, 205, 255)
-          AccentHover = rgb (88, 185, 230)
-          AccentText = rgb (0, 0, 0)
-          ControlBg = rgb (55, 55, 55)
-          ControlHover = rgb (62, 62, 62)
-          ControlPressed = rgb (48, 48, 48)
-          ControlBorder = rgb (72, 72, 72)
-          NavHover = rgb (41, 41, 41)
-          NavSelected = rgb (47, 47, 47)
-          TrackBg = rgb (150, 150, 150)
-          ThumbOuter = rgb (69, 69, 69)
-          PopupBg = rgb (44, 44, 44)
-          ToggleBorder = rgb (200, 200, 200)
-          ScrollThumb = rgb (159, 159, 159) }
-
-    let private lightPalette =
-        { IsDark = false
-          WindowBg = rgb (243, 243, 243)
-          CardBg = rgb (251, 251, 251)
-          CardBorder = rgb (229, 229, 229)
-          Text = rgb (26, 26, 26)
-          Subtle = rgb (96, 96, 96)
-          Accent = rgb (0, 95, 184)
-          AccentHover = rgb (26, 110, 196)
-          AccentText = rgb (255, 255, 255)
-          ControlBg = rgb (254, 254, 254)
-          ControlHover = rgb (246, 246, 246)
-          ControlPressed = rgb (240, 240, 240)
-          ControlBorder = rgb (214, 214, 214)
-          NavHover = rgb (234, 234, 234)
-          NavSelected = rgb (230, 230, 230)
-          TrackBg = rgb (138, 138, 138)
-          ThumbOuter = rgb (255, 255, 255)
-          PopupBg = rgb (249, 249, 249)
-          ToggleBorder = rgb (120, 120, 120)
-          ScrollThumb = rgb (138, 138, 138) }
-
-    /// The DynamicResource keys every template below reads.
-    let private themeKeys (p: Palette) =
-        [ "Text", p.Text
-          "Subtle", p.Subtle
-          "Accent", p.Accent
-          "AccentHover", p.AccentHover
-          "AccentText", p.AccentText
-          "ControlBg", p.ControlBg
-          "ControlHover", p.ControlHover
-          "ControlPressed", p.ControlPressed
-          "ControlBorder", p.ControlBorder
-          "NavHover", p.NavHover
-          "NavSelected", p.NavSelected
-          "TrackBg", p.TrackBg
-          "ThumbOuter", p.ThumbOuter
-          "PopupBg", p.PopupBg
-          "ToggleBorder", p.ToggleBorder
-          "ScrollThumb", p.ScrollThumb ]
-
-    let private currentPalette () =
-        let useLight =
-            try
-                use key =
-                    Registry.CurrentUser.OpenSubKey(
-                        @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
-                match key with
-                | null -> true
-                | k ->
-                    match k.GetValue "AppsUseLightTheme" with
-                    | :? int as v -> v <> 0
-                    | _ -> true
-            with _ -> true
-        if useLight then lightPalette else darkPalette
-
-    [<DllImport("dwmapi.dll")>]
-    extern int private DwmSetWindowAttribute(IntPtr hwnd, int attr, int& value, int size)
-
-    let private setDarkTitleBar (hwnd: IntPtr) (dark: bool) =
-        if hwnd <> IntPtr.Zero then
-            // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE (Win10 2004+/Win11)
-            let mutable v = if dark then 1 else 0
-            DwmSetWindowAttribute(hwnd, 20, &v, 4) |> ignore
-
-    /// Segoe Fluent Icons (Windows 11), falling back to Segoe MDL2 Assets.
-    module private Glyph =
-        let font = FontFamily "Segoe Fluent Icons, Segoe MDL2 Assets"
-        let settings = ""
-        let calendar = ""
-        let mail = ""
-        let contact = ""
-        let info = ""
-        let pin = ""
-        let sync = ""
-        let refresh = ""
-        let monitor = ""
-        let clock = ""
-        let volume = ""
-        let speakers = ""
-        let history = ""
-        let folder = ""
-        let lock = ""
-        let add = ""
-        let remove = ""
-        let close = ""
-
-    // Fluent-style control templates. Colours are DynamicResource keys (see
-    // `themeKeys`) set on each window, so one dictionary serves light and dark.
-    let private stylesXaml =
-        """<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-
-  <Style x:Key="ToggleSwitch" TargetType="ToggleButton">
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ToggleButton">
-          <Border x:Name="track" Width="40" Height="20" CornerRadius="10" Background="Transparent"
-                  BorderThickness="1" BorderBrush="{DynamicResource ToggleBorder}" SnapsToDevicePixels="True">
-            <Ellipse x:Name="thumb" Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Center"
-                     Margin="4,0,0,0" Fill="{DynamicResource Subtle}"/>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="track" Property="Background" Value="{DynamicResource ControlHover}"/>
-            </Trigger>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}"/>
-              <Setter TargetName="track" Property="BorderBrush" Value="{DynamicResource Accent}"/>
-              <Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right"/>
-              <Setter TargetName="thumb" Property="Margin" Value="0,0,4,0"/>
-              <Setter TargetName="thumb" Property="Fill" Value="{DynamicResource AccentText}"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="track" Property="BorderThickness" Value="2"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="Btn" TargetType="Button">
-    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-    <Setter Property="Background" Value="{DynamicResource ControlBg}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
-    <Setter Property="BorderThickness" Value="1"/>
-    <Setter Property="Padding" Value="12,0"/>
-    <Setter Property="MinHeight" Value="32"/>
-    <Setter Property="MinWidth" Value="72"/>
-    <Setter Property="FontSize" Value="14"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="HorizontalContentAlignment" Value="Center"/>
-    <Setter Property="VerticalContentAlignment" Value="Center"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Button">
-          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4"
-                  Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
-          </Border>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-    <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="Background" Value="{DynamicResource ControlHover}"/>
-      </Trigger>
-      <Trigger Property="IsPressed" Value="True">
-        <Setter Property="Background" Value="{DynamicResource ControlPressed}"/>
-      </Trigger>
-      <Trigger Property="IsKeyboardFocused" Value="True">
-        <Setter Property="BorderBrush" Value="{DynamicResource Text}"/>
-      </Trigger>
-      <Trigger Property="IsEnabled" Value="False">
-        <Setter Property="Opacity" Value="0.5"/>
-      </Trigger>
-    </Style.Triggers>
-  </Style>
-
-  <Style x:Key="AccentBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
-    <Setter Property="Background" Value="{DynamicResource Accent}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
-    <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
-    <Style.Triggers>
-      <Trigger Property="IsMouseOver" Value="True">
-        <Setter Property="Background" Value="{DynamicResource AccentHover}"/>
-      </Trigger>
-      <Trigger Property="IsPressed" Value="True">
-        <Setter Property="Background" Value="{DynamicResource AccentHover}"/>
-      </Trigger>
-    </Style.Triggers>
-  </Style>
-
-  <Style x:Key="IconBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
-    <Setter Property="Background" Value="Transparent"/>
-    <Setter Property="BorderThickness" Value="0"/>
-    <Setter Property="MinWidth" Value="32"/>
-    <Setter Property="MinHeight" Value="28"/>
-    <Setter Property="Padding" Value="0"/>
-    <Setter Property="FontFamily" Value="Segoe Fluent Icons, Segoe MDL2 Assets"/>
-    <Setter Property="FontSize" Value="12"/>
-  </Style>
-
-  <Style x:Key="PillBtn" TargetType="Button" BasedOn="{StaticResource Btn}">
-    <Setter Property="Background" Value="Transparent"/>
-    <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
-    <Setter Property="MinHeight" Value="30"/>
-    <Setter Property="Height" Value="30"/>
-    <Setter Property="MinWidth" Value="0"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Button">
-          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="15"
-                  Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
-            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-          </Border>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="Field" TargetType="TextBox">
-    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-    <Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
-    <Setter Property="Background" Value="{DynamicResource ControlBg}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
-    <Setter Property="FontSize" Value="14"/>
-    <Setter Property="MinHeight" Value="32"/>
-    <Setter Property="Padding" Value="8,4"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="TextBox">
-          <Border x:Name="bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="1" CornerRadius="4" SnapsToDevicePixels="True">
-            <Grid>
-              <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
-              <Border x:Name="focusLine" Height="2" VerticalAlignment="Bottom" CornerRadius="0,0,4,4"
-                      Background="{DynamicResource Accent}" Visibility="Collapsed"/>
-            </Grid>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="bd" Property="Background" Value="{DynamicResource ControlHover}"/>
-            </Trigger>
-            <Trigger Property="IsKeyboardFocused" Value="True">
-              <Setter TargetName="focusLine" Property="Visibility" Value="Visible"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="ComboItem" TargetType="ComboBoxItem">
-    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-    <Setter Property="Padding" Value="10,6"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ComboBoxItem">
-          <Border x:Name="bd" Background="Transparent" CornerRadius="4" Margin="4,1" Padding="{TemplateBinding Padding}">
-            <ContentPresenter VerticalAlignment="Center"/>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsSelected" Value="True">
-              <Setter TargetName="bd" Property="Background" Value="{DynamicResource NavSelected}"/>
-            </Trigger>
-            <Trigger Property="IsHighlighted" Value="True">
-              <Setter TargetName="bd" Property="Background" Value="{DynamicResource ControlHover}"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="Combo" TargetType="ComboBox">
-    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-    <Setter Property="FontSize" Value="14"/>
-    <Setter Property="MinHeight" Value="32"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="ItemContainerStyle" Value="{StaticResource ComboItem}"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ComboBox">
-          <Grid>
-            <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
-                          IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
-              <ToggleButton.Template>
-                <ControlTemplate TargetType="ToggleButton">
-                  <Border x:Name="bd" Background="{DynamicResource ControlBg}" BorderBrush="{DynamicResource ControlBorder}"
-                          BorderThickness="1" CornerRadius="4" SnapsToDevicePixels="True">
-                    <TextBlock Text="&#xE70D;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="10"
-                               Foreground="{DynamicResource Subtle}" HorizontalAlignment="Right"
-                               VerticalAlignment="Center" Margin="0,0,12,0"/>
-                  </Border>
-                  <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="bd" Property="Background" Value="{DynamicResource ControlHover}"/>
-                    </Trigger>
-                  </ControlTemplate.Triggers>
-                </ControlTemplate>
-              </ToggleButton.Template>
-            </ToggleButton>
-            <ContentPresenter IsHitTestVisible="False" Margin="12,0,32,0" VerticalAlignment="Center"
-                              HorizontalAlignment="Left" Content="{TemplateBinding SelectionBoxItem}"
-                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
-            <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
-                   PopupAnimation="Fade" IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}">
-              <Border Background="{DynamicResource PopupBg}" BorderBrush="{DynamicResource ControlBorder}"
-                      BorderThickness="1" CornerRadius="6" Padding="0,4" Margin="0,2,0,0"
-                      MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
-                      MaxHeight="{TemplateBinding MaxDropDownHeight}">
-                <ScrollViewer>
-                  <ItemsPresenter/>
-                </ScrollViewer>
-              </Border>
-            </Popup>
-          </Grid>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="SliderRepeat" TargetType="RepeatButton">
-    <Setter Property="Focusable" Value="False"/>
-    <Setter Property="IsTabStop" Value="False"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="RepeatButton">
-          <Border Background="Transparent">
-            <Border Height="4" CornerRadius="2" VerticalAlignment="Center" Background="{TemplateBinding Background}"/>
-          </Border>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="SliderThumb" TargetType="Thumb">
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Thumb">
-          <Grid Width="20" Height="20">
-            <Ellipse Fill="{DynamicResource ThumbOuter}" Stroke="{DynamicResource ControlBorder}" StrokeThickness="1"/>
-            <Ellipse x:Name="dot" Width="10" Height="10" Fill="{DynamicResource Accent}"/>
-          </Grid>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="dot" Property="Width" Value="12"/>
-              <Setter TargetName="dot" Property="Height" Value="12"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="FluentSlider" TargetType="Slider">
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="Slider">
-          <Grid MinHeight="24" Background="Transparent">
-            <Track x:Name="PART_Track">
-              <Track.DecreaseRepeatButton>
-                <RepeatButton Style="{StaticResource SliderRepeat}" Background="{DynamicResource Accent}"
-                              Command="{x:Static Slider.DecreaseLarge}"/>
-              </Track.DecreaseRepeatButton>
-              <Track.IncreaseRepeatButton>
-                <RepeatButton Style="{StaticResource SliderRepeat}" Background="{DynamicResource TrackBg}"
-                              Command="{x:Static Slider.IncreaseLarge}"/>
-              </Track.IncreaseRepeatButton>
-              <Track.Thumb>
-                <Thumb Style="{StaticResource SliderThumb}"/>
-              </Track.Thumb>
-            </Track>
-          </Grid>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style x:Key="NavItem" TargetType="ListBoxItem">
-    <Setter Property="Foreground" Value="{DynamicResource Text}"/>
-    <Setter Property="FontSize" Value="14"/>
-    <Setter Property="Cursor" Value="Hand"/>
-    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-    <Setter Property="Template">
-      <Setter.Value>
-        <ControlTemplate TargetType="ListBoxItem">
-          <Border x:Name="bd" Background="Transparent" CornerRadius="4" Height="36" Margin="0,2">
-            <Grid>
-              <Border x:Name="pill" Width="3" Height="16" CornerRadius="1.5" Background="{DynamicResource Accent}"
-                      HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed"/>
-              <ContentPresenter Margin="14,0,12,0" VerticalAlignment="Center"/>
-            </Grid>
-          </Border>
-          <ControlTemplate.Triggers>
-            <Trigger Property="IsMouseOver" Value="True">
-              <Setter TargetName="bd" Property="Background" Value="{DynamicResource NavHover}"/>
-            </Trigger>
-            <Trigger Property="IsSelected" Value="True">
-              <Setter TargetName="bd" Property="Background" Value="{DynamicResource NavSelected}"/>
-              <Setter TargetName="pill" Property="Visibility" Value="Visible"/>
-            </Trigger>
-          </ControlTemplate.Triggers>
-        </ControlTemplate>
-      </Setter.Value>
-    </Setter>
-  </Style>
-
-  <Style TargetType="ScrollBar">
-    <Style.Triggers>
-      <Trigger Property="Orientation" Value="Vertical">
-        <Setter Property="Width" Value="12"/>
-        <Setter Property="MinWidth" Value="12"/>
-        <Setter Property="Template">
-          <Setter.Value>
-            <ControlTemplate TargetType="ScrollBar">
-              <Grid Background="Transparent">
-                <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
-                  <Track.Thumb>
-                    <Thumb>
-                      <Thumb.Template>
-                        <ControlTemplate TargetType="Thumb">
-                          <Border x:Name="bar" Width="4" CornerRadius="2" HorizontalAlignment="Center"
-                                  Background="{DynamicResource ScrollThumb}"/>
-                          <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                              <Setter TargetName="bar" Property="Width" Value="8"/>
-                              <Setter TargetName="bar" Property="CornerRadius" Value="4"/>
-                            </Trigger>
-                          </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                      </Thumb.Template>
-                    </Thumb>
-                  </Track.Thumb>
-                </Track>
-              </Grid>
-            </ControlTemplate>
-          </Setter.Value>
-        </Setter>
-      </Trigger>
-    </Style.Triggers>
-  </Style>
-
-</ResourceDictionary>"""
 
     let private hasText (s: string) = not (String.IsNullOrWhiteSpace s)
 
@@ -533,9 +52,7 @@ module SettingsWindow =
     type SettingsView(initial: Config.AppConfig, callbacks: Callbacks) =
 
         let palette = currentPalette ()
-        let brush (c: Color) = SolidColorBrush c :> Brush
-        let fontFamily = FontFamily "Segoe UI Variable Text, Segoe UI"
-        let styles = XamlReader.Parse stylesXaml :?> ResourceDictionary
+        let styles = loadStyles ()
         let style (key: string) = styles.[key] :?> Style
         let ui (x: #UIElement) = x :> UIElement
 
@@ -547,28 +64,9 @@ module SettingsWindow =
             cfg <- f cfg
             callbacks.OnChanged cfg
 
-        // The brushes every template reads, plus chrome; dialogs share it.
-        let applyTheme (w: Window) =
-            for (key, c) in themeKeys palette do
-                w.Resources.[key] <- brush c
-            w.Background <- brush palette.WindowBg
-            w.Foreground <- brush palette.Text
-            w.FontFamily <- fontFamily
-            w.FontSize <- 14.0
-            w.SourceInitialized.Add(fun _ ->
-                setDarkTitleBar (WindowInteropHelper(w).Handle) palette.IsDark)
+        let applyTheme = Fluent.applyTheme palette
 
         // ----- text -----
-
-        let text (s: string) size weight color =
-            TextBlock(
-                Text = s,
-                FontSize = size,
-                FontWeight = weight,
-                FontFamily = fontFamily,
-                Foreground = brush color,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center)
 
         let pageTitle (s: string) =
             let t = text s 28.0 FontWeights.SemiBold palette.Text
@@ -580,10 +78,7 @@ module SettingsWindow =
             t.Margin <- Thickness(2.0, 20.0, 2.0, 8.0)
             ui t
 
-        let note (s: string) =
-            let t = text s 12.0 FontWeights.Normal palette.Subtle
-            t.Margin <- Thickness(2.0, 4.0, 2.0, 4.0)
-            ui t
+        let note = Fluent.note palette
 
         let glyphText (glyph: string) size =
             TextBlock(
@@ -656,15 +151,9 @@ module SettingsWindow =
 
         // ----- controls -----
 
-        let button (label: string) (onClick: unit -> unit) =
-            let b = Button(Content = label, Style = style "Btn")
-            b.Click.Add(fun _ -> onClick ())
-            b
+        let button = Fluent.button styles
 
-        let accentButton (label: string) (onClick: unit -> unit) =
-            let b = button label onClick
-            b.Style <- style "AccentBtn"
-            b
+        let accentButton = Fluent.accentButton styles
 
         let iconButton (glyph: string) (name: string) (onClick: unit -> unit) =
             let b = Button(Content = glyph, Style = style "IconBtn", ToolTip = name)
@@ -759,10 +248,7 @@ module SettingsWindow =
             row.Children.Add readout |> ignore
             ui row
 
-        let input (name: string) (value: string) =
-            let box = TextBox(Text = value, Style = style "Field")
-            AutomationProperties.SetName(box, name)
-            box
+        let input = Fluent.input styles
 
         /// Keep `items` as is when `current` is already one of them, otherwise
         /// add it so the combo shows the stored value instead of a wrong one.
@@ -786,27 +272,9 @@ module SettingsWindow =
             applyTheme dlg
             dlg
 
-        let dialogButtons (primaryLabel: string) (onPrimary: unit -> unit) =
-            let row =
-                StackPanel(
-                    Orientation = Orientation.Horizontal,
-                    HorizontalAlignment = HorizontalAlignment.Right,
-                    Margin = Thickness(0.0, 8.0, 0.0, 0.0))
-            let primary = accentButton primaryLabel onPrimary
-            primary.IsDefault <- true
-            primary.Margin <- Thickness(0.0, 0.0, 8.0, 0.0)
-            let cancel = button "Cancel" ignore
-            cancel.IsCancel <- true
-            row.Children.Add primary |> ignore
-            row.Children.Add cancel |> ignore
-            row, primary
+        let dialogButtons = Fluent.dialogButtons styles
 
-        let labelled (panel: StackPanel) (label: string) (box: TextBox) =
-            let l = text label 14.0 FontWeights.Normal palette.Text
-            l.Margin <- Thickness(0.0, 0.0, 0.0, 6.0)
-            box.Margin <- Thickness(0.0, 0.0, 0.0, 16.0)
-            panel.Children.Add l |> ignore
-            panel.Children.Add box |> ignore
+        let labelled = Fluent.labelled palette
 
         let showInputDialog (title: string) (prompt: string) : string option =
             let dlg = dialog title
@@ -1271,19 +739,8 @@ module SettingsWindow =
             p.Children.Add(
                 field "Directory (tenant) ID" cfg.TenantId (fun v ->
                     change (fun c -> { c with TenantId = v.Trim() }))) |> ignore
-            let help = text "" 12.0 FontWeights.Normal palette.Subtle
+            let help = registrationHelp palette "These come from your Azure AD app registration. "
             help.Margin <- Thickness(2.0, 4.0, 2.0, 0.0)
-            help.Inlines.Add(Run "These come from your Azure AD app registration. ")
-            let link =
-                Hyperlink(
-                    Run "How do I get these?",
-                    NavigateUri = Uri "https://github.com/daniellittledev/meeting-notifier#first-run-setup",
-                    Foreground = brush palette.Accent)
-            link.RequestNavigate.Add(fun e ->
-                (try Process.Start(ProcessStartInfo(e.Uri.AbsoluteUri, UseShellExecute = true)) |> ignore
-                 with _ -> ())
-                e.Handled <- true)
-            help.Inlines.Add link
             p.Children.Add help |> ignore
             let reconnect =
                 card Glyph.refresh "Sign in again" "Applies new IDs and renews consent"
