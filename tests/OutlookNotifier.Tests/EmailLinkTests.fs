@@ -49,3 +49,29 @@ let ``launchFor handles an unquoted executable path`` () =
 [<Fact>]
 let ``launchFor rejects an empty command`` () =
     EmailLink.launchFor "  " "https://x/" |> should equal None
+
+let private reviewRequested = [ "Review requested"; "review_requested@noreply.github.com" ]
+
+[<Fact>]
+let ``pullRequestUrl links a review request to its pull request`` () =
+    EmailLink.pullRequestUrl "[org/my-repo] Fix the thing (PR #42)" reviewRequested
+    |> should equal (Some "https://github.com/org/my-repo/pull/42")
+
+[<Fact>]
+let ``pullRequestUrl handles a reply subject and brackets in the title`` () =
+    EmailLink.pullRequestUrl "Re: [org/repo.js] Add [beta] flag (PR #7)" reviewRequested
+    |> should equal (Some "https://github.com/org/repo.js/pull/7")
+
+[<Fact>]
+let ``pullRequestUrl ignores pull request emails outside a review request thread`` () =
+    EmailLink.pullRequestUrl "[org/repo] Fix (PR #42)" [ "mention@noreply.github.com" ]
+    |> should equal None
+
+[<Fact>]
+let ``pullRequestUrl ignores a review request whose subject names no pull request`` () =
+    EmailLink.pullRequestUrl "[org/repo] Something else" reviewRequested |> should equal None
+
+[<Fact>]
+let ``isPullRequest tells a GitHub link from an Outlook one`` () =
+    EmailLink.isPullRequest "https://github.com/org/repo/pull/42" |> should equal true
+    EmailLink.isPullRequest graphWebLink |> should equal false
