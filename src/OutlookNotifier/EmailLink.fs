@@ -1,6 +1,7 @@
 namespace OutlookNotifier
 
 open System
+open System.Text.RegularExpressions
 
 /// Pure helpers for opening an email's Graph webLink in the browser.
 ///
@@ -68,3 +69,36 @@ module EmailLink =
         | trimmed ->
             let exe, args = splitCommand trimmed
             if String.IsNullOrWhiteSpace exe then None else Some(exe, withUrl url args)
+
+    /// The reason address GitHub cc's on every notification in a pull request
+    /// thread once your review has been requested. It marks the thread, not
+    /// the request itself (rules use the body for that), which is all the
+    /// link needs: every email in the thread is about that pull request.
+    let private reviewRequestedAddress = "review_requested@noreply.github.com"
+
+    let private gitHubOrigin = "https://github.com/"
+
+    /// GitHub's pull request notification subject, "[owner/repo] Title (PR #123)",
+    /// optionally prefixed with "Re: ".
+    let private pullRequestSubject =
+        Regex(@"^(?:Re:\s*)?\[(?<repo>[\w.-]+/[\w.-]+)\].*\(PR #(?<number>\d+)\)\s*$", RegexOptions.IgnoreCase)
+
+    let private isReviewRequestThread (recipients: string list) =
+        recipients
+        |> List.exists (fun r -> String.Equals(r, reviewRequestedAddress, StringComparison.OrdinalIgnoreCase))
+
+    let private pullRequestInSubject (subject: string) =
+        match pullRequestSubject.Match(if isNull subject then "" else subject) with
+        | m when m.Success ->
+            let repo, number = m.Groups.["repo"].Value, m.Groups.["number"].Value
+            Some $"{gitHubOrigin}{repo}/pull/{number}"
+        | _ -> None
+
+    /// The pull request a GitHub review request thread email is about, so
+    /// opening the reminder goes straight to the PR instead of the email.
+    let pullRequestUrl (subject: string) (recipients: string list) : string option =
+        if isReviewRequestThread recipients then pullRequestInSubject subject else None
+
+    /// Whether a reminder's link opens a GitHub pull request rather than an email.
+    let isPullRequest (url: string) =
+        not (isNull url) && url.StartsWith(gitHubOrigin, StringComparison.OrdinalIgnoreCase)

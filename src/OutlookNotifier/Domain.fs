@@ -84,6 +84,8 @@ module Domain =
           /// from the saved store.
           Preview: string
           Received: DateTimeOffset
+          /// What the Open button opens: the email's Outlook web link, or for
+          /// a GitHub review request the pull request itself.
           WebLink: string option }
 
     /// An email that matched one of the configured rules and should be

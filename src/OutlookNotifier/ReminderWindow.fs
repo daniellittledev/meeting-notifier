@@ -324,7 +324,8 @@ type ReminderWindow() =
             // Opening keeps the row: it's a to-do until it's checked off.
             webLink
             |> Option.iter (fun url ->
-                addButton "\uE8A7" "Open in Outlook" (fun () -> onEmailAction (OpenEmail url))) // open-in-new-window glyph
+                let tip = if EmailLink.isPullRequest url then "Open pull request" else "Open in Outlook"
+                addButton "\uE8A7" tip (fun () -> onEmailAction (OpenEmail url))) // open-in-new-window glyph
             addButton "\uE73E" "Done" (fun () -> // checkmark glyph
                 onEmailAction (Done [ id ])
                 removeReminder r.Key)

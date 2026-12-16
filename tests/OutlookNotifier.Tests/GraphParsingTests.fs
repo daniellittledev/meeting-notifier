@@ -128,6 +128,19 @@ let ``parseMessagesPage maps sender, received time, link and folder`` () =
     e.Preview |> should equal "@octocat requested your review on: org/repo#42"
 
 [<Fact>]
+let ``parseMessagesPage links a GitHub review request to the pull request`` () =
+    let body =
+        """{ "value": [
+              { "id": "AAMk3",
+                "subject": "[org/repo] Fix the thing (PR #42)",
+                "ccRecipients": [ { "emailAddress": { "name": "Review requested", "address": "review_requested@noreply.github.com" } } ],
+                "receivedDateTime": "2026-04-15T10:05:00Z",
+                "webLink": "https://outlook.office365.com/owa/?ItemID=AAMk3" } ] }"""
+    let emails, _ = GraphParsing.parseMessagesPage body
+    let _, e = emails.Head
+    e.WebLink |> should equal (Some "https://github.com/org/repo/pull/42")
+
+[<Fact>]
 let ``parseMessagesPage tolerates a missing sender and subject`` () =
     let body =
         """{ "value": [ { "id": "AAMk2", "receivedDateTime": "2026-04-15T10:05:00Z" } ] }"""
