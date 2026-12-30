@@ -68,6 +68,10 @@ module Config =
           /// reminders in addition to the Inbox. Empty means Inbox only. A
           /// sub-folder is only scanned when it's named here in its own right.
           EmailIncludedFolders: string[]
+          /// Keep a GitHub pull request's row once it's merged or closed, until
+          /// it's checked off. Negative so a config saved before this existed
+          /// (missing key, so false) removes finished rows, the default.
+          KeepFinishedPullRequests: bool
           /// When true, a single left-click on the tray icon opens the
           /// Settings window; otherwise it just shows the context menu.
           TrayClickOpensSettings: bool
@@ -111,6 +115,7 @@ module Config =
           EmailRules = [||]
           EmailLookbackHours = 24
           EmailIncludedFolders = [||]
+          KeepFinishedPullRequests = false
           TrayClickOpensSettings = true
           EmailSoundEnabled = false
           EmailVolume = 50 }

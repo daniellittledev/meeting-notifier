@@ -68,13 +68,15 @@ let private emailAlert id subject =
           Preview = ""
           Received = now
           WebLink = Some "https://outlook/msg" }
-      RuleName = "PR reviews" }
+      RuleName = "PR reviews"
+      Activity = None }
 
 [<Fact>]
 let ``addEmail adds an email row with sender and rule in the subtitle`` () =
     let list = ReminderList.empty |> ReminderList.addEmail (emailAlert "e1" "Review requested")
     list.Head.Subject |> should equal "Review requested"
     list.Head.Subtitle |> should equal "GitHub · PR reviews"
+    list.Head.Source |> should equal (None: string option)
 
 [<Fact>]
 let ``meeting and email ids never collide`` () =
@@ -159,3 +161,29 @@ let ``timeUntilText says now once the meeting has started`` () =
 let ``timeUntilText renders hours and minutes`` () =
     ReminderList.timeUntilText now (now + TimeSpan.FromMinutes 65.0)
     |> should equal "in 1 hr 5 mins"
+
+let private pullRequestRow status updates =
+    let ea = emailAlert "p1" "Re: [org/repo] Fix it (PR #7)"
+    let activity =
+        { PullRequest = { Repo = "org/repo"; Number = 7 }; Status = status; Updates = updates; Latest = now }
+    let ea = { ea with Email = { ea.Email with FromName = "Tom" }; Activity = Some activity }
+    (ReminderList.addEmail ea ReminderList.empty).Head
+
+[<Fact>]
+let ``a pull request row shows its status and update count`` () =
+    let row = pullRequestRow ReviewRequested 4
+    row.Subject |> should equal "Fix it"
+    row.Source |> should equal (Some "org/repo #7")
+    row.Subtitle |> should equal "Review requested · 4 updates · Tom · PR reviews"
+    (pullRequestRow Merged 1).Subtitle |> should equal "Merged · 1 update · Tom · PR reviews"
+    (pullRequestRow Closed 0).Subtitle |> should equal "Closed · Tom · PR reviews"
+    (pullRequestRow Active 0).Subtitle |> should equal "Tom · PR reviews"
+
+[<Fact>]
+let ``rows carry the icon of their source`` () =
+    let iconOf list = (List.head list: ReminderList.Reminder).Icon
+    let other = emailAlert "e1" "Hi"
+    let other = { other with Email = { other.Email with FromAddress = "bob@example.com" } }
+    ReminderList.empty |> ReminderList.add (pending "m1" "Sync" None) |> iconOf |> should equal ReminderList.CalendarIcon
+    ReminderList.empty |> ReminderList.addEmail other |> iconOf |> should equal ReminderList.MailIcon
+    ReminderList.empty |> ReminderList.addEmail (emailAlert "e2" "Run failed") |> iconOf |> should equal ReminderList.GitHubIcon

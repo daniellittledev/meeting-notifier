@@ -111,10 +111,25 @@ type ReminderWindow() =
     // re-reminds at.
     let snoozeLeadMinutes = 2.0
 
-    // Row geometry. Rows are a fixed height so each section can cap itself
+    // Row geometry. Rows have a minimum height, and each section caps itself
     // at exactly `maxVisibleRows` rows before it starts scrolling.
     let windowWidth = 480.0
-    let rowHeight = 56.0
+    let minRowHeight = 56.0
+    let rowPadding = 9.0
+    let titleLineHeight = 18.0
+    let maxTitleLines = 2
+    let iconSize = 20.0
+
+    /// GitHub's Invertocat mark, drawn as a vector so it takes the theme colour.
+    let gitHubMark =
+        Geometry.Parse(
+            "M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49"
+            + "-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82"
+            + ".72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15"
+            + "-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27"
+            + " 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95"
+            + ".29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8"
+            + "c0-4.42-3.58-8-8-8z")
     let rowGap = 6.0
     let listBottomPad = 8.0
     let maxVisibleRows = 5
@@ -177,7 +192,40 @@ type ReminderWindow() =
         b.ToolTip <- tip
         b
 
+    /// Height of a section's first `maxVisibleRows` rows. Rows vary, as a
+    /// pull request's name can wrap.
+    let visibleRowsHeight (panel: StackPanel) =
+        // The window's frame takes some of its width, so measure at the width
+        // rows really get, once there is one, or a wrapped name is missed.
+        let rowWidth = if panel.ActualWidth > 0.0 then panel.ActualWidth else windowWidth
+        panel.Children
+        |> Seq.cast<UIElement>
+        |> Seq.truncate maxVisibleRows
+        |> Seq.sumBy (fun row ->
+            row.Measure(Size(rowWidth, Double.PositiveInfinity))
+            row.DesiredSize.Height)
+
+    /// Max height of one section's scroller: `maxVisibleRows` rows, shrunk
+    /// evenly if the visible sections wouldn't otherwise fit on screen.
+    let sectionCap (visibleSections: int) (panel: StackPanel) =
+        let fullCap =
+            visibleRowsHeight panel + listBottomPad
+        let available =
+            SystemParameters.WorkArea.Height * 0.9
+            - chromeHeight
+            - sectionHeaderHeight * float visibleSections
+        let share = available / float (max 1 visibleSections)
+        max (minRowHeight + rowGap + listBottomPad) (min fullCap share)
+
+    let capSections () =
+        let sections = [ meetingsScroll, meetingsPanel; emailsScroll, emailsPanel ]
+        let visible = sections |> List.filter (fun (_, panel) -> panel.Children.Count > 0)
+        for scroll, panel in visible do
+            scroll.MaxHeight <- sectionCap (List.length visible) panel
+
     let position () =
+        window.UpdateLayout()
+        capSections ()
         window.UpdateLayout()
         let wa = SystemParameters.WorkArea
         window.Left <- wa.Right - window.ActualWidth - 12.0
@@ -191,24 +239,13 @@ type ReminderWindow() =
         | ReminderList.MeetingKey id -> meetingCallbacks <- Map.remove id meetingCallbacks
         | ReminderList.EmailKey _ -> ()
 
-    let emailIds (rows: ReminderList.ReminderList) =
+    let shownEmails (rows: ReminderList.ReminderList) : ShownEmail list =
         rows
         |> List.choose (fun r ->
-            match r.Key with
-            | ReminderList.EmailKey id -> Some id
-            | ReminderList.MeetingKey _ -> None)
-
-    /// Max height of one section's scroller: `maxVisibleRows` rows, shrunk
-    /// evenly if the visible sections wouldn't otherwise fit on screen.
-    let sectionCap (visibleSections: int) =
-        let fullCap =
-            float maxVisibleRows * (rowHeight + rowGap) + listBottomPad
-        let available =
-            SystemParameters.WorkArea.Height * 0.9
-            - chromeHeight
-            - sectionHeaderHeight * float visibleSections
-        let share = available / float (max 1 visibleSections)
-        max (rowHeight + rowGap + listBottomPad) (min fullCap share)
+            match r.Key, r.Kind with
+            | ReminderList.EmailKey id, ReminderList.EmailReminder(received, _) ->
+                Some { Id = id; Received = received }
+            | _ -> None)
 
     let rec render () =
         let meetings = ReminderList.meetingsBySoonest reminders
@@ -226,10 +263,7 @@ type ReminderWindow() =
         fill emailsPanel emails
         show meetingsHeader meetingsScroll meetingsCount meetings
         show emailsHeader emailsScroll emailsCount emails
-        let cap =
-            sectionCap ([ meetings; emails ] |> List.filter (List.isEmpty >> not) |> List.length)
-        meetingsScroll.MaxHeight <- cap
-        emailsScroll.MaxHeight <- cap
+        capSections ()
         // Snooze only applies to meetings; hide it when only emails remain.
         snoozeAllButton.Visibility <-
             if List.isEmpty meetings then Visibility.Collapsed else Visibility.Visible
@@ -243,31 +277,42 @@ type ReminderWindow() =
             render ()
             position ()
 
+    and buildIcon (icon: ReminderList.ReminderIcon) : FrameworkElement =
+        let glyph text : FrameworkElement =
+            TextBlock(
+                Text = text,
+                FontFamily = FontFamily "Segoe MDL2 Assets",
+                FontSize = iconSize,
+                Foreground = brush palette.Accent)
+        let element =
+            match icon with
+            | ReminderList.CalendarIcon -> glyph "\uE787" // calendar glyph
+            | ReminderList.MailIcon -> glyph "\uE715" // mail glyph
+            | ReminderList.GitHubIcon ->
+                System.Windows.Shapes.Path(
+                    Data = gitHubMark,
+                    Fill = brush palette.Accent,
+                    Stretch = Stretch.Uniform,
+                    Width = iconSize,
+                    Height = iconSize)
+        element.VerticalAlignment <- VerticalAlignment.Center
+        element.Margin <- Thickness(2.0, 0.0, 10.0, 0.0)
+        element
+
     and buildRow (r: ReminderList.Reminder) : UIElement =
         let border = Border()
         border.Background <- brush palette.Surface
         border.CornerRadius <- CornerRadius 6.0
         border.Margin <- Thickness(8.0, rowGap, 8.0, 0.0)
-        border.Padding <- Thickness(10.0, 0.0, 6.0, 0.0)
-        border.Height <- rowHeight
+        border.Padding <- Thickness(10.0, rowPadding, 6.0, rowPadding)
+        border.MinHeight <- minRowHeight
 
         let grid = Grid()
         grid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength.Auto))
         grid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength(1.0, GridUnitType.Star)))
         grid.ColumnDefinitions.Add(ColumnDefinition(Width = GridLength.Auto))
 
-        let glyph =
-            match r.Kind with
-            | ReminderList.MeetingReminder _ -> "\uE787" // calendar glyph
-            | ReminderList.EmailReminder _ -> "\uE715" // mail glyph
-        let icon =
-            TextBlock(
-                Text = glyph,
-                FontFamily = FontFamily "Segoe MDL2 Assets",
-                FontSize = 20.0,
-                Foreground = brush palette.Accent,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = Thickness(2.0, 0.0, 10.0, 0.0))
+        let icon = buildIcon r.Icon
         Grid.SetColumn(icon, 0)
 
         let texts = StackPanel(Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center)
@@ -279,6 +324,13 @@ type ReminderWindow() =
                 Foreground = brush palette.Text,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 ToolTip = r.Subject)
+        // A pull request's name is what tells the rows apart, so give it more
+        // room. The tooltip has the rest of a very long one.
+        if Option.isSome r.Source then
+            subject.TextWrapping <- TextWrapping.Wrap
+            subject.LineHeight <- titleLineHeight
+            subject.LineStackingStrategy <- LineStackingStrategy.BlockLineHeight
+            subject.MaxHeight <- titleLineHeight * float maxTitleLines
         let timeParts =
             match r.Kind with
             | ReminderList.MeetingReminder(start, _) ->
@@ -290,14 +342,15 @@ type ReminderWindow() =
             timeParts @ [ r.Subtitle ]
             |> List.filter (String.IsNullOrEmpty >> not)
             |> String.concat " · "
-        let subtitle =
+        let detailLine text =
             TextBlock(
-                Text = subText,
+                Text = text,
                 FontSize = 12.0,
                 Foreground = brush palette.Subtle,
                 TextTrimming = TextTrimming.CharacterEllipsis)
         texts.Children.Add subject |> ignore
-        texts.Children.Add subtitle |> ignore
+        r.Source |> Option.iter (fun source -> texts.Children.Add(detailLine source) |> ignore)
+        texts.Children.Add(detailLine subText) |> ignore
         Grid.SetColumn(texts, 1)
 
         let actions = StackPanel(Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center)
@@ -320,14 +373,14 @@ type ReminderWindow() =
             addButton "\uE894" "Dismiss" (fun () -> // clear glyph
                 onAction Dismiss
                 removeReminder r.Key)
-        | ReminderList.EmailKey id, ReminderList.EmailReminder(_, webLink) ->
+        | ReminderList.EmailKey _, ReminderList.EmailReminder(_, webLink) ->
             // Opening keeps the row: it's a to-do until it's checked off.
             webLink
             |> Option.iter (fun url ->
-                let tip = if EmailLink.isPullRequest url then "Open pull request" else "Open in Outlook"
+                let tip = if GitHubMail.isPullRequestUrl url then "Open pull request" else "Open in Outlook"
                 addButton "\uE8A7" tip (fun () -> onEmailAction (OpenEmail url))) // open-in-new-window glyph
             addButton "\uE73E" "Done" (fun () -> // checkmark glyph
-                onEmailAction (Done [ id ])
+                onEmailAction (Done(shownEmails [ r ]))
                 removeReminder r.Key)
         | _ -> ()
         Grid.SetColumn(actions, 2)
@@ -341,9 +394,9 @@ type ReminderWindow() =
     /// Dismiss every row: meetings are dismissed and emails checked off.
     let dismissAll () =
         meetingCallbacks |> Map.iter (fun _ cb -> cb Dismiss)
-        match emailIds reminders with
+        match shownEmails reminders with
         | [] -> ()
-        | ids -> onEmailAction (Done ids)
+        | shown -> onEmailAction (Done shown)
         reminders <- ReminderList.empty
         meetingCallbacks <- Map.empty
         window.Hide()
@@ -438,6 +491,15 @@ type ReminderWindow() =
         reminders <- ReminderList.addEmail ea reminders
         render ()
         showAndFlash false
+
+    /// Refresh an email's row in place, without drawing attention to it.
+    member _.UpdateEmail(ea: EmailAlert) : unit =
+        reminders <- ReminderList.addEmail ea reminders
+        render ()
+
+    member _.RemoveEmail(id: EmailId) : unit =
+        let key = ReminderList.EmailKey id
+        if reminders |> List.exists (fun r -> r.Key = key) then removeReminder key
 
     member _.RemoveReminder(id: MeetingId) : unit = removeReminder (ReminderList.MeetingKey id)
 

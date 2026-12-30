@@ -86,7 +86,8 @@ this file directly:
   "soundOnFinalOnly": false,
   "emailRules": [],
   "emailLookbackHours": 24,
-  "emailIncludedFolders": []
+  "emailIncludedFolders": [],
+  "keepFinishedPullRequests": false
 }
 ```
 
@@ -165,10 +166,25 @@ The app keeps a cursor of the last mail it scanned and always resumes from
 it, however long it was closed, so there are no gaps. A large backlog is
 paged in over several polls rather than skipped.
 
+**GitHub pull requests** get one row each, however many emails GitHub sends.
+Your rules decide which email adds the row; after that, every email about the
+same pull request updates it, whether or not it matches a rule:
+
+- The row shows the pull request's name (up to two lines; hover for the rest),
+  then its repository and number, then its status.
+- A review request, to you or to a team, marks the row *Review requested* and
+  alerts you. Other activity quietly adds to its update count.
+- Once ticked off, the pull request stays away until review is requested again.
+- A merged or closed pull request is removed. To keep it until you tick it off,
+  turn off **Automatically remove merged and closed pull requests** in Settings →
+  Email reminders (`keepFinishedPullRequests: true`).
+- Status is read from the emails in scanned folders, so anything GitHub doesn't
+  email you about won't show.
+
 **Debugging rules:** in Settings → Email reminders, **Test** on a rule (or
 **Test enabled rules**) dry-runs it over the last N hours of mail and lists
 every match without raising reminders. Each match shows whether it is
-pending, checked off, *missed* (the live app scanned past it without
+pending, checked off, *grouped* into its pull request, *missed* (the live app scanned past it without
 surfacing it), not polled yet, or *rule not live* (the rule is off or was
 changed since startup). Only scanned folders are searched, so if an email
 you expected doesn't appear at all, it's in a folder that isn't scanned.
@@ -196,11 +212,12 @@ Only your **Inbox** is scanned by default, which keeps Sent, Drafts, Deleted
 and Junk mail from ever raising a reminder. Add folders to
 `emailIncludedFolders` to scan them too; that list is resolved to folder ids
 hourly, and if it can't be read, that poll is skipped rather than guess. Each
-email alerts once:
+email that adds a row alerts once:
 
 - A soft single-note ding plays (if **Play sound** is on) — not the big
   meeting chime — and the window appears and flashes without stealing focus.
-- **Open** (↗) opens the email in Outlook on the web; the row stays.
+- **Open** (↗) opens the email in Outlook on the web, or the pull request on
+  GitHub; the row stays.
 - **Done** (✓) checks it off and removes the row.
 - **Snooze all** / the title-bar X only snooze meetings; email rows stay,
   so the window minimises to the taskbar until you tick them off.
@@ -309,6 +326,7 @@ Program.fs          entry point, wiring
        ├─ GraphParsing.fs      PURE: Graph JSON → domain Meeting (+ paging)
        ├─ GraphClient.fs       ICalendarSource/IMailSource + Graph implementations
        ├─ AlertEngine.fs       PURE: which alerts fire this tick
+       ├─ GitHubMail.fs        PURE: recognises GitHub pull request emails
        ├─ EmailRules.fs        PURE: email rule matching + polling cursor
        ├─ Notifications.fs     Toast + FlashWindowEx + NAudio
        ├─ AumidRegistration.fs Start-Menu .lnk with AUMID for toasts

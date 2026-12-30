@@ -132,9 +132,10 @@ module TrayApp =
             | OpenEmail url -> Browser.openEmail url
             // Remember them on disk so they never come back, even after a
             // restart. A whole "Dismiss all" arrives as one Done: one write.
-            | Done ids ->
+            | Done shown ->
                 lock stateLock (fun () ->
-                    commitEmailStore DateTimeOffset.Now (EmailStore.markDone ids emailStore))
+                    let now = DateTimeOffset.Now
+                    commitEmailStore now (EmailStore.markDone now shown emailStore))
 
         // Lazily create the single reminders window. Must run on the UI
         // thread, so only call it from inside postToUi.
@@ -279,6 +280,24 @@ module TrayApp =
                     return result |> Result.map (EmailRules.dryRun live rules)
             }
 
+        /// Apply one poll's row changes to the window. Must run on the UI
+        /// thread. Rows are read back from the store here, so one checked off
+        /// since the poll isn't shown again.
+        let showRowChanges (changes: EmailStore.RowChange list) =
+            let store = lock stateLock (fun () -> emailStore)
+            let rowsWhere choose =
+                changes |> List.choose choose |> List.choose (fun id -> EmailStore.tryPending id store)
+            let alerted = rowsWhere (function EmailStore.Alerted id -> Some id | _ -> None)
+            let updated = rowsWhere (function EmailStore.Updated id -> Some id | _ -> None)
+            let window = getWindow ()
+            changes
+            |> List.iter (function
+                | EmailStore.Removed id -> window.RemoveEmail id
+                | EmailStore.Alerted _ | EmailStore.Updated _ -> ())
+            updated |> List.iter window.UpdateEmail
+            // One ding per batch, not one per email.
+            alerted |> List.iteri (fun i ea -> Notifications.fireEmailAlert cfg window (i = 0) ea)
+
         /// Fetch new mail and surface any that match a rule. Returns the
         /// error message on failure so the status indicator can show it.
         let pollEmails (now: DateTimeOffset) : Async<string option> =
@@ -293,29 +312,19 @@ module TrayApp =
                         eprintfn "messages failed: %s" msg
                         return Some msg
                     | Ok batch ->
-                        let alerts =
+                        let changes =
                             lock stateLock (fun () ->
-                                // Skip anything already pending or checked
-                                // off in a previous session.
-                                let unknown =
-                                    { batch with
-                                        Emails =
-                                            batch.Emails
-                                            |> List.filter (fun e -> not (EmailStore.knows e.Id emailStore)) }
-                                let a, s' =
-                                    EmailRules.computeNew now emailRules unknown emailState
+                                let incoming, s' =
+                                    EmailRules.computeNew now emailRules batch emailState
                                 emailState <- s'
-                                emailStore
-                                |> EmailStore.addPending a
+                                let changes, store =
+                                    EmailStore.receive cfg.KeepFinishedPullRequests incoming emailStore
+                                store
                                 |> EmailStore.withSince s'.Since
                                 |> commitEmailStore now
-                                a)
-                        // One ding per batch, not one per email.
-                        alerts
-                        |> List.iteri (fun i ea ->
-                            postToUi (fun () ->
-                                Notifications.fireEmailAlert
-                                    cfg (getWindow ()) (i = 0) ea))
+                                changes)
+                        if not (List.isEmpty changes) then
+                            postToUi (fun () -> showRowChanges changes)
                         return None
             }
 

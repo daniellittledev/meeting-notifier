@@ -356,6 +356,7 @@ module SettingsWindow =
                 match status with
                 | EmailRules.Pending -> "Pending"
                 | EmailRules.CheckedOff -> "Checked off"
+                | EmailRules.Grouped -> "Grouped"
                 | EmailRules.Missed -> "Missed"
                 | EmailRules.NotYetPolled -> "Not polled yet"
                 | EmailRules.RuleNotLive -> "Rule not live"
@@ -421,7 +422,7 @@ module SettingsWindow =
             controls.Children.Add runButton |> ignore
             panel.Children.Add controls |> ignore
             panel.Children.Add(
-                note "Nothing is surfaced or changed. Only scanned folders are searched, so mail outside them never shows here. \"Missed\" means the live app scanned past a match without surfacing it; \"Rule not live\" means the rule is off or changed since startup.") |> ignore
+                note "Nothing is surfaced or changed. Only scanned folders are searched, so mail outside them never shows here. \"Missed\" means the live app scanned past a match without surfacing it; \"Grouped\" means it was folded into its pull request; \"Rule not live\" means the rule is off or changed since startup.") |> ignore
             panel.Children.Add summary |> ignore
             panel.Children.Add resultsView |> ignore
             let close = button "Close" (fun () -> dlg.Close())
@@ -691,6 +692,15 @@ module SettingsWindow =
             foldersGrid.Children.Add foldersStack |> ignore
             folders.Child <- foldersGrid
             p.Children.Add folders |> ignore
+
+            p.Children.Add(sectionHeader "GitHub") |> ignore
+            let removeFinishedTitle = "Automatically remove merged and closed pull requests"
+            p.Children.Add(
+                card Glyph.remove removeFinishedTitle
+                    "When off, they stay in the list until you tick them off"
+                    (toggle removeFinishedTitle (not cfg.KeepFinishedPullRequests) (fun remove ->
+                        change (fun c -> { c with KeepFinishedPullRequests = not remove })))
+                    false) |> ignore
 
             p.Children.Add(sectionHeader "Sound") |> ignore
             let emailVolume =

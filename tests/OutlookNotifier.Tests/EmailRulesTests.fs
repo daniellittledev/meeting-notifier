@@ -186,11 +186,12 @@ let private batch emails : MailBatch =
     { Emails = emails; Truncated = false; NewestReceived = None }
 
 [<Fact>]
-let ``computeNew alerts only for matching emails`` () =
+let ``computeNew labels matching emails and passes the rest through`` () =
     let other = email "e2" "Bob" "bob@example.com" "Lunch?" now
     let alerts, _ = EmailRules.computeNew now rules (batch [ pr; other ]) start
-    alerts |> List.map (fun a -> a.Email.Id) |> should equal [ EmailId "e1" ]
-    alerts.Head.RuleName |> should equal "PRs"
+    alerts
+    |> List.map (fun a -> a.Email.Id, a.RuleName)
+    |> should equal [ EmailId "e1", Some "PRs"; EmailId "e2", None ]
 
 [<Fact>]
 let ``computeNew never alerts the same email twice`` () =
