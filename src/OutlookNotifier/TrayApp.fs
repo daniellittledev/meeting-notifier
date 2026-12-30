@@ -253,7 +253,8 @@ module TrayApp =
 
         let handleAlertAction (pa: PendingAlert) (action: AlertAction) =
             match action with
-            | Join url ->
+            | Join url
+            | OpenChat url ->
                 try
                     Process.Start(ProcessStartInfo(url, UseShellExecute = true))
                     |> ignore

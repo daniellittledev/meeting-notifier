@@ -56,6 +56,7 @@ module Domain =
     /// immune to clock skew between the UI click and the next poll tick.
     type AlertAction =
         | Join of url: string
+        | OpenChat of url: string
         | Snooze of until: DateTimeOffset
         | Dismiss
 
