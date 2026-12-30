@@ -180,16 +180,15 @@ module GraphParsing =
             if String.IsNullOrWhiteSpace m.internetMessageId then m.id
             else m.internetMessageId
         let recipients = recipientStrings m.toRecipients @ recipientStrings m.ccRecipients
+        let fromAddress = addr |> Option.map (fun a -> orEmpty a.address) |> Option.defaultValue ""
         { Id = EmailId stableId
           Subject = (if String.IsNullOrWhiteSpace m.subject then "(no subject)" else m.subject)
           FromName = addr |> Option.map (fun a -> orEmpty a.name) |> Option.defaultValue ""
-          FromAddress = addr |> Option.map (fun a -> orEmpty a.address) |> Option.defaultValue ""
+          FromAddress = fromAddress
           Recipients = recipients
           Preview = orEmpty m.bodyPreview
           Received = parseGraphTimestamp m.receivedDateTime
-          // Resolved here while the recipients are known, so the saved store
-          // keeps the pull request link without having to keep recipients.
-          WebLink = EmailLink.pullRequestUrl m.subject recipients |> Option.orElse (opt m.webLink) }
+          WebLink = GitHubMail.pullRequestUrl fromAddress m.subject |> Option.orElse (opt m.webLink) }
 
     /// Deserialise one messages page into (parentFolderId, Email) pairs plus
     /// the nextLink. The folder id rides along unused now that queries are

@@ -85,15 +85,36 @@ module Domain =
           Preview: string
           Received: DateTimeOffset
           /// What the Open button opens: the email's Outlook web link, or for
-          /// a GitHub review request the pull request itself.
+          /// a GitHub pull request email the pull request itself.
           WebLink: string option }
+
+    /// Identifies a GitHub pull request. `Repo` is "owner/name" in lower case.
+    type PullRequestId = { Repo: string; Number: int }
+
+    type PullRequestStatus =
+        /// Open, with no review asked of you that we know of.
+        | Active
+        | ReviewRequested
+        | Merged
+        | Closed
+
+    /// Where a pull request's reminder row stands, folded from its emails.
+    type PullRequestActivity =
+        { PullRequest: PullRequestId
+          Status: PullRequestStatus
+          /// Emails received since the row was added or review last requested.
+          Updates: int
+          /// Received time of the newest email folded into the row.
+          Latest: DateTimeOffset }
 
     /// An email that matched one of the configured rules and should be
     /// surfaced as a check-off reminder.
     type EmailAlert =
         { Email: Email
           /// Human-readable label of the rule that matched.
-          RuleName: string }
+          RuleName: string
+          /// Set when the row stands for a whole GitHub pull request.
+          Activity: PullRequestActivity option }
 
     /// The user action taken on email reminder rows. Opening keeps the row
     /// (it's a to-do until checked off); Done checks off one or more rows in

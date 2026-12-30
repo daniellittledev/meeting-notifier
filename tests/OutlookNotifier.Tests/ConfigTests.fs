@@ -17,6 +17,7 @@ let private baseCfg : Config.AppConfig =
       EmailRules = [||]
       EmailLookbackHours = 24
       EmailIncludedFolders = [||]
+      KeepFinishedPullRequests = false
       TrayClickOpensSettings = true
       EmailSoundEnabled = false
       EmailVolume = 50 }
@@ -164,3 +165,8 @@ let ``isClientId rejects anything that isn't a GUID`` (value: string) =
 [<Fact>]
 let ``isClientId rejects null`` () =
     Config.isClientId null |> should equal false
+
+[<Fact>]
+let ``a config saved before the setting existed removes finished pull requests`` () =
+    let cfg = System.Text.Json.JsonSerializer.Deserialize<Config.AppConfig> """{ "ClientId": "cid" }"""
+    (Config.sanitize cfg).KeepFinishedPullRequests |> should be False

@@ -17,9 +17,17 @@ module ReminderList =
         | MeetingReminder of start: DateTimeOffset * joinUrl: string option
         | EmailReminder of received: DateTimeOffset * webLink: string option
 
+    type ReminderIcon =
+        | CalendarIcon
+        | MailIcon
+        | GitHubIcon
+
     type Reminder =
         { Key: ReminderKey
+          Icon: ReminderIcon
           Subject: string
+          /// Where a pull request lives, "owner/repo #123". None for other rows.
+          Source: string option
           Subtitle: string
           Kind: ReminderKind }
 
@@ -36,19 +44,42 @@ module ReminderList =
     let private ofPending (pa: PendingAlert) : Reminder =
         let m = pa.Meeting
         { Key = MeetingKey m.Id
+          Icon = CalendarIcon
           Subject = m.Subject
+          Source = None
           Subtitle = subtitleOf m
           Kind = MeetingReminder(m.Start, m.JoinUrl) }
 
     let private senderOf (e: Email) =
         if String.IsNullOrWhiteSpace e.FromName then e.FromAddress else e.FromName
 
+    let private statusText (status: PullRequestStatus) =
+        match status with
+        | Active -> ""
+        | ReviewRequested -> "Review requested"
+        | Merged -> "Merged"
+        | Closed -> "Closed"
+
+    let private updatesText (count: int) =
+        match count with
+        | 0 -> ""
+        | 1 -> "1 update"
+        | n -> sprintf "%d updates" n
+
+    let private activityTexts (activity: PullRequestActivity option) =
+        match activity with
+        | None -> []
+        | Some a -> [ statusText a.Status; updatesText a.Updates ]
+
     let private ofEmailAlert (ea: EmailAlert) : Reminder =
         let e = ea.Email
+        let heading = GitHubMail.headingOf e.FromAddress e.Subject
         { Key = EmailKey e.Id
-          Subject = e.Subject
+          Icon = (if GitHubMail.isGitHub e.FromAddress then GitHubIcon else MailIcon)
+          Subject = heading |> Option.map (fun h -> h.Title) |> Option.defaultValue e.Subject
+          Source = heading |> Option.map (fun h -> h.Reference)
           Subtitle =
-            [ senderOf e; ea.RuleName ]
+            activityTexts ea.Activity @ [ senderOf e; ea.RuleName ]
             |> List.filter (String.IsNullOrWhiteSpace >> not)
             |> String.concat " · "
           Kind = EmailReminder(e.Received, e.WebLink) }
@@ -62,7 +93,7 @@ module ReminderList =
     let add (pa: PendingAlert) (list: ReminderList) : ReminderList =
         upsert (ofPending pa) list
 
-    /// Add an email reminder (de-duplicated by message id).
+    /// Add an email reminder, or replace the row it already has.
     let addEmail (ea: EmailAlert) (list: ReminderList) : ReminderList =
         upsert (ofEmailAlert ea) list
 

@@ -95,6 +95,8 @@ module EmailRules =
     type SurfacedStatus =
         | Pending
         | CheckedOff
+        /// Folded into its pull request's row rather than shown as its own.
+        | Grouped
         | Missed
         /// Newer than the poller's cursor, so the next poll decides it.
         | NotYetPolled
@@ -107,7 +109,7 @@ module EmailRules =
     type LivePoller =
         { Rules: Config.EmailRule list
           Cursor: DateTimeOffset
-          /// Pending or CheckedOff for mail already surfaced, else None.
+          /// Pending, CheckedOff or Grouped for mail already handled, else None.
           Surfaced: EmailId -> SurfacedStatus option }
 
     type DryRunMatch =
@@ -146,7 +148,7 @@ module EmailRules =
             |> List.choose (fun e ->
                 firstMatch rules e
                 |> Option.map (fun r ->
-                    { Alert = { Email = e; RuleName = label r }
+                    { Alert = { Email = e; RuleName = label r; Activity = None }
                       Status = statusIn live e }))
         { Scanned = List.length emails
           Truncated = batch.Truncated
@@ -216,8 +218,15 @@ module EmailRules =
     /// picked up. Re-fetched mail is de-duplicated via `Seen`.
     let overlap = TimeSpan.FromMinutes 15.0
 
-    /// Given one poll's batch (fetched from `state.Since`), return the alerts
-    /// for newly-seen matching emails (oldest first) and the advanced state.
+    /// A newly-seen email and the label of the first rule it matched. Mail
+    /// that matches no rule is kept, as it may still update a listed pull
+    /// request's row.
+    type Incoming =
+        { Email: Email
+          RuleName: string option }
+
+    /// Given one poll's batch (fetched from `state.Since`), return the
+    /// newly-seen emails (oldest first) and the advanced state.
     /// A truncated batch only advances the cursor to the newest message it
     /// actually fetched, so the rest is picked up on the next poll instead
     /// of being skipped.
@@ -226,18 +235,18 @@ module EmailRules =
         (rules: Config.EmailRule list)
         (batch: MailBatch)
         (state: EmailState)
-        : EmailAlert list * EmailState
+        : Incoming list * EmailState
         =
         let fresh =
             batch.Emails
             |> List.distinctBy (fun e -> e.Id)
             |> List.filter (fun e -> not (Map.containsKey e.Id state.Seen))
-        let alerts =
+        let incoming =
             fresh
             |> List.sortBy (fun e -> e.Received)
-            |> List.choose (fun e ->
-                firstMatch rules e
-                |> Option.map (fun r -> { Email = e; RuleName = label r }))
+            |> List.map (fun e ->
+                { Email = e
+                  RuleName = firstMatch rules e |> Option.map label })
         let target =
             if batch.Truncated then
                 batch.NewestReceived |> Option.defaultValue state.Since
@@ -247,4 +256,4 @@ module EmailRules =
             fresh
             |> List.fold (fun acc e -> Map.add e.Id e.Received acc) state.Seen
             |> Map.filter (fun _ received -> received >= since')
-        alerts, { Since = since'; Seen = seen' }
+        incoming, { Since = since'; Seen = seen' }
