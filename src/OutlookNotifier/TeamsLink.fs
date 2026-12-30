@@ -10,21 +10,27 @@ open System.Text.RegularExpressions
 /// from it. Newer short links (`/meet/<id>`) carry no thread id and get none.
 module TeamsLink =
 
-    /// `/l/meetup-join/<thread id>/<message id>?<context>`, thread id still
-    /// percent-encoded as it appears in the join URL.
+    /// `/l/meetup-join/<thread id>/<message id>?context=<json>`, thread id
+    /// still percent-encoded as it appears in the join URL.
     let private meetupJoin =
-        Regex(@"^https://teams\.microsoft\.com/l/meetup-join/(?<thread>[^/?#]+)/[^?#]*(?<query>\?[^#]*)?",
-              RegexOptions.IgnoreCase)
+        Regex(@"^https://teams\.microsoft\.com/l/meetup-join/(?<thread>[^/?#]+)/", RegexOptions.IgnoreCase)
+
+    /// The organiser's tenant, from the join URL's decoded `context` JSON.
+    let private contextTenant =
+        Regex(@"""Tid""\s*:\s*""(?<tenant>[0-9a-f-]+)""", RegexOptions.IgnoreCase)
 
     let private isMeetingThread (encodedThread: string) =
         Uri.UnescapeDataString(encodedThread).StartsWith("19:meeting_", StringComparison.OrdinalIgnoreCase)
 
-    /// The meeting chat's deep link, keeping the join URL's context so Teams
-    /// opens it in the meeting's tenant.
+    let private tenantQuery (joinUrl: string) =
+        match contextTenant.Match(Uri.UnescapeDataString joinUrl) with
+        | m when m.Success -> "?tenantId=" + m.Groups.["tenant"].Value
+        | _ -> ""
+
+    /// The meeting chat's link, in the form Graph gives as a chat's `webUrl`.
+    /// It names the tenant because the meeting may belong to another one.
     let chatUrl (joinUrl: string) : string option =
-        let m = meetupJoin.Match joinUrl
-        let thread = m.Groups.["thread"].Value
-        if m.Success && isMeetingThread thread then
-            Some(sprintf "https://teams.microsoft.com/l/chat/%s/conversations%s" thread m.Groups.["query"].Value)
-        else
-            None
+        match meetupJoin.Match joinUrl with
+        | m when m.Success && isMeetingThread m.Groups.["thread"].Value ->
+            Some $"""https://teams.microsoft.com/l/chat/{m.Groups.["thread"].Value}/0{tenantQuery joinUrl}"""
+        | _ -> None
