@@ -111,7 +111,7 @@ type ReminderWindow() =
     // re-reminds at.
     let snoozeLeadMinutes = 2.0
 
-    // Row geometry. Rows are a fixed height so each section can cap itself
+    // Row geometry. Rows have a minimum height, and each section caps itself
     // at exactly `maxVisibleRows` rows before it starts scrolling.
     let windowWidth = 480.0
     let minRowHeight = 56.0
@@ -192,35 +192,17 @@ type ReminderWindow() =
         b.ToolTip <- tip
         b
 
-    let position () =
-        window.UpdateLayout()
-        let wa = SystemParameters.WorkArea
-        window.Left <- wa.Right - window.ActualWidth - 12.0
-        window.Top <- wa.Bottom - window.ActualHeight - 12.0
-
-    let meetingCallback id =
-        Map.tryFind id meetingCallbacks |> Option.defaultValue ignore
-
-    let forgetCallback (key: ReminderList.ReminderKey) =
-        match key with
-        | ReminderList.MeetingKey id -> meetingCallbacks <- Map.remove id meetingCallbacks
-        | ReminderList.EmailKey _ -> ()
-
-    let emailIds (rows: ReminderList.ReminderList) =
-        rows
-        |> List.choose (fun r ->
-            match r.Key with
-            | ReminderList.EmailKey id -> Some id
-            | ReminderList.MeetingKey _ -> None)
-
     /// Height of a section's first `maxVisibleRows` rows. Rows vary, as a
     /// pull request's name can wrap.
     let visibleRowsHeight (panel: StackPanel) =
+        // The window's frame takes some of its width, so measure at the width
+        // rows really get, once there is one, or a wrapped name is missed.
+        let rowWidth = if panel.ActualWidth > 0.0 then panel.ActualWidth else windowWidth
         panel.Children
         |> Seq.cast<UIElement>
         |> Seq.truncate maxVisibleRows
         |> Seq.sumBy (fun row ->
-            row.Measure(Size(windowWidth, Double.PositiveInfinity))
+            row.Measure(Size(rowWidth, Double.PositiveInfinity))
             row.DesiredSize.Height)
 
     /// Max height of one section's scroller: `maxVisibleRows` rows, shrunk
@@ -234,6 +216,36 @@ type ReminderWindow() =
             - sectionHeaderHeight * float visibleSections
         let share = available / float (max 1 visibleSections)
         max (minRowHeight + rowGap + listBottomPad) (min fullCap share)
+
+    let capSections () =
+        let sections = [ meetingsScroll, meetingsPanel; emailsScroll, emailsPanel ]
+        let visible = sections |> List.filter (fun (_, panel) -> panel.Children.Count > 0)
+        for scroll, panel in visible do
+            scroll.MaxHeight <- sectionCap (List.length visible) panel
+
+    let position () =
+        window.UpdateLayout()
+        capSections ()
+        window.UpdateLayout()
+        let wa = SystemParameters.WorkArea
+        window.Left <- wa.Right - window.ActualWidth - 12.0
+        window.Top <- wa.Bottom - window.ActualHeight - 12.0
+
+    let meetingCallback id =
+        Map.tryFind id meetingCallbacks |> Option.defaultValue ignore
+
+    let forgetCallback (key: ReminderList.ReminderKey) =
+        match key with
+        | ReminderList.MeetingKey id -> meetingCallbacks <- Map.remove id meetingCallbacks
+        | ReminderList.EmailKey _ -> ()
+
+    let shownEmails (rows: ReminderList.ReminderList) : ShownEmail list =
+        rows
+        |> List.choose (fun r ->
+            match r.Key, r.Kind with
+            | ReminderList.EmailKey id, ReminderList.EmailReminder(received, _) ->
+                Some { Id = id; Received = received }
+            | _ -> None)
 
     let rec render () =
         let meetings = ReminderList.meetingsBySoonest reminders
@@ -251,10 +263,7 @@ type ReminderWindow() =
         fill emailsPanel emails
         show meetingsHeader meetingsScroll meetingsCount meetings
         show emailsHeader emailsScroll emailsCount emails
-        let cap =
-            sectionCap ([ meetings; emails ] |> List.filter (List.isEmpty >> not) |> List.length)
-        meetingsScroll.MaxHeight <- cap meetingsPanel
-        emailsScroll.MaxHeight <- cap emailsPanel
+        capSections ()
         // Snooze only applies to meetings; hide it when only emails remain.
         snoozeAllButton.Visibility <-
             if List.isEmpty meetings then Visibility.Collapsed else Visibility.Visible
@@ -364,14 +373,14 @@ type ReminderWindow() =
             addButton "\uE894" "Dismiss" (fun () -> // clear glyph
                 onAction Dismiss
                 removeReminder r.Key)
-        | ReminderList.EmailKey id, ReminderList.EmailReminder(_, webLink) ->
+        | ReminderList.EmailKey _, ReminderList.EmailReminder(_, webLink) ->
             // Opening keeps the row: it's a to-do until it's checked off.
             webLink
             |> Option.iter (fun url ->
                 let tip = if GitHubMail.isPullRequestUrl url then "Open pull request" else "Open in Outlook"
                 addButton "\uE8A7" tip (fun () -> onEmailAction (OpenEmail url))) // open-in-new-window glyph
             addButton "\uE73E" "Done" (fun () -> // checkmark glyph
-                onEmailAction (Done [ id ])
+                onEmailAction (Done(shownEmails [ r ]))
                 removeReminder r.Key)
         | _ -> ()
         Grid.SetColumn(actions, 2)
@@ -385,9 +394,9 @@ type ReminderWindow() =
     /// Dismiss every row: meetings are dismissed and emails checked off.
     let dismissAll () =
         meetingCallbacks |> Map.iter (fun _ cb -> cb Dismiss)
-        match emailIds reminders with
+        match shownEmails reminders with
         | [] -> ()
-        | ids -> onEmailAction (Done ids)
+        | shown -> onEmailAction (Done shown)
         reminders <- ReminderList.empty
         meetingCallbacks <- Map.empty
         window.Hide()

@@ -21,6 +21,13 @@ let private alert id (received: DateTimeOffset) =
       RuleName = "PR reviews"
       Activity = None }
 
+/// Check rows off as they currently stand.
+let private tickOff ids (store: EmailStore.EmailStore) =
+    let shown id : ShownEmail =
+        let received = EmailStore.tryPending id store |> Option.map (fun a -> a.Email.Received)
+        { Id = id; Received = Option.defaultValue now received }
+    EmailStore.markDone now (List.map shown ids) store
+
 [<Fact>]
 let ``addPending ignores emails the store already knows`` () =
     let s =
@@ -34,7 +41,7 @@ let ``markDone moves a pending email to completed`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "a" now ]
-        |> EmailStore.markDone [ EmailId "a" ]
+        |> tickOff [ EmailId "a" ]
     s.Pending |> should be Empty
     s.Completed |> Map.containsKey (EmailId "a") |> should be True
     EmailStore.knows (EmailId "a") s |> should be True
@@ -44,21 +51,21 @@ let ``a checked-off email is never re-added`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "a" now ]
-        |> EmailStore.markDone [ EmailId "a" ]
+        |> tickOff [ EmailId "a" ]
         |> EmailStore.addPending [ alert "a" now ]
     s.Pending |> should be Empty
 
 [<Fact>]
 let ``markDone on an unknown id is a no-op`` () =
-    EmailStore.markDone [ EmailId "zz" ] EmailStore.empty |> should equal EmailStore.empty
+    tickOff [ EmailId "zz" ] EmailStore.empty |> should equal EmailStore.empty
 
 [<Fact>]
 let ``prune forgets completed emails past the retention window`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "old" (now - TimeSpan.FromDays 40.0); alert "new" now ]
-        |> EmailStore.markDone [ EmailId "old" ]
-        |> EmailStore.markDone [ EmailId "new" ]
+        |> tickOff [ EmailId "old" ]
+        |> tickOff [ EmailId "new" ]
         |> EmailStore.prune now
     s.Completed |> Map.keys |> List.ofSeq |> should equal [ EmailId "new" ]
 
@@ -90,7 +97,7 @@ let ``prune keeps checked-off mail a restart could still re-fetch`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "a" (cursor - TimeSpan.FromHours 1.0) ]
-        |> EmailStore.markDone [ EmailId "a" ]
+        |> tickOff [ EmailId "a" ]
         |> EmailStore.withSince cursor
         |> EmailStore.prune now
     s.Completed |> Map.keys |> List.ofSeq |> should equal [ EmailId "a" ]
@@ -100,7 +107,7 @@ let ``surfacedStatus reports pending, checked off and unseen mail`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "a" now; alert "b" now ]
-        |> EmailStore.markDone [ EmailId "b" ]
+        |> tickOff [ EmailId "b" ]
     [ "a"; "b"; "c" ] |> List.map (EmailId >> EmailStore.surfacedStatus s)
     |> should equal [ Some EmailRules.Pending; Some EmailRules.CheckedOff; None ]
 
@@ -109,7 +116,7 @@ let ``json round-trips the whole store`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "a" now; alert "b" (now - TimeSpan.FromMinutes 3.0) ]
-        |> EmailStore.markDone [ EmailId "b" ]
+        |> tickOff [ EmailId "b" ]
         |> EmailStore.withSince now
     EmailStore.ofJson (EmailStore.toJson s) |> should equal s
 
@@ -129,7 +136,7 @@ let ``markDone checks off several emails in one go`` () =
     let s =
         EmailStore.empty
         |> EmailStore.addPending [ alert "a" now; alert "b" now; alert "c" now ]
-        |> EmailStore.markDone [ EmailId "a"; EmailId "c" ]
+        |> tickOff [ EmailId "a"; EmailId "c" ]
     s.Pending |> List.map (fun a -> a.Email.Id) |> should equal [ EmailId "b" ]
     s.Completed |> Map.count |> should equal 2
 
@@ -160,7 +167,7 @@ let ``needsSave persists pending and completed changes`` () =
     let saved = EmailStore.withSince now EmailStore.empty
     let added = EmailStore.addPending [ alert "a" now ] saved
     EmailStore.needsSave saved added |> should be True
-    EmailStore.needsSave added (EmailStore.markDone [ EmailId "a" ] added) |> should be True
+    EmailStore.needsSave added (tickOff [ EmailId "a" ] added) |> should be True
 
 // ----- GitHub pull requests: one row each
 
@@ -190,7 +197,7 @@ let private receiveAll keepFinished mails store =
 
 let private listed = receiveAll false [ matching (prMail "r1" 0 request) ] EmailStore.empty
 
-let private ticked = EmailStore.markDone [ EmailId "r1" ] listed
+let private ticked = tickOff [ EmailId "r1" ] listed
 
 /// Each row's id, status and update count.
 let private rows (s: EmailStore.EmailStore) =
@@ -272,7 +279,7 @@ let ``a checked-off pull request ignores everything but a new review request`` (
 
 [<Fact>]
 let ``a late review request the checked-off row already covered stays hidden`` () =
-    let s = listed |> receiveAll false [ prMail "c1" 5 comment ] |> EmailStore.markDone [ EmailId "r1" ]
+    let s = listed |> receiveAll false [ prMail "c1" 5 comment ] |> tickOff [ EmailId "r1" ]
     (receiveAll false [ matching (prMail "r0" 4 request) ] s).Pending |> should be Empty
 
 [<Fact>]
@@ -318,7 +325,7 @@ let ``one poll reports one change per row, by how it ended up`` () =
 let ``json round-trips pull request rows and history`` () =
     let s = listed |> receiveAll true [ prMail "m1" 1 merged ]
     EmailStore.ofJson (EmailStore.toJson s) |> rows |> should equal [ "r1", Some(Merged, 1) ]
-    let s = EmailStore.markDone [ EmailId "r1" ] s
+    let s = tickOff [ EmailId "r1" ] s
     EmailStore.ofJson (EmailStore.toJson s) |> should equal s
 
 [<Fact>]
@@ -366,3 +373,42 @@ let ``a review request older than the merge does not reopen a kept row`` () =
     let changes, s = EmailStore.receive true [ prMail "r2" 3 request ] s
     changes |> should be Empty
     rows s |> should equal [ "r1", Some(Merged, 1) ]
+
+[<Fact>]
+let ``a rule added later picks up everything that happened to the pull request`` () =
+    let opened, requested, finished = prMail "o1" 0 "Adds it.", prMail "r1" 10 request, prMail "m1" 20 merged
+    let s = receiveAll false [ opened; requested; finished ] EmailStore.empty
+    receiveAll false [ matching opened; matching requested ] s
+    |> rows |> should equal [ "o1", Some(ReviewRequested, 0) ]
+    receiveAll false [ matching opened; matching requested; matching finished ] s
+    |> rows |> should be Empty
+
+[<Fact>]
+let ``a rule added later marks a listed row with the request it passed over`` () =
+    let requested = prMail "r0" 0 request
+    let s = receiveAll false [ requested; matching (prMail "c1" 5 comment) ] EmailStore.empty
+    let changes, s = EmailStore.receive false [ matching requested ] s
+    changes |> should equal [ EmailStore.Alerted(EmailId "c1") ]
+    rows s |> should equal [ "c1", Some(ReviewRequested, 0) ]
+
+[<Fact>]
+let ``ticking off a long-quiet pull request is remembered`` () =
+    let later = now + TimeSpan.FromDays 31.0
+    let s =
+        listed
+        |> EmailStore.markDone later [ { Id = EmailId "r1"; Received = at 0 } ]
+        |> EmailStore.prune later
+    (receiveAll false [ matching (prMail "c1" (32 * 24 * 60) comment) ] s).Pending |> should be Empty
+
+[<Fact>]
+let ``a late request still reopens a kept row that was commented on after finishing`` () =
+    let s = receiveAll true [ prMail "m1" 5 merged; prMail "c1" 8 comment ] listed
+    let changes, s = EmailStore.receive true [ prMail "r2" 7 request ] s
+    changes |> should equal [ EmailStore.Alerted(EmailId "r1") ]
+    rows s |> should equal [ "r1", Some(ReviewRequested, 0) ]
+
+[<Fact>]
+let ``ticking off a row keeps a newer request that wasn't on screen yet`` () =
+    let shown : ShownEmail list = [ { Id = EmailId "r1"; Received = at 0 } ]
+    let s = receiveAll false [ prMail "r2" 2 request ] listed
+    EmailStore.markDone now shown s |> rows |> should equal [ "r1", Some(ReviewRequested, 0) ]

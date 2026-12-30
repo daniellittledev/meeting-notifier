@@ -62,7 +62,7 @@ Settings → Email reminders gets a toggle, **Automatically remove merged and cl
 
 - State survives restarts. Every startup re-scans recent mail, so each email must count only once.
 - Existing `email-reminders.json` files still load, and duplicate PR rows already saved are merged.
-- Ticked-off PRs are kept for the existing 30-day retention, measured from their latest email.
+- Ticked-off PRs are kept for the existing 30-day retention, measured from when they were ticked off or their latest email since, whichever is later.
 - The rule tester reports a folded email as handled, not as missed.
 - Status comes from the subject and the first 255 or so characters of mail in scanned folders. An unrecognised email counts as an update.
 - Wording confirmed against real emails: "Merged #13 into main." and "Closed #4916." at the start of the body. If GitHub changes it, the row stays with one more update, whatever the setting.

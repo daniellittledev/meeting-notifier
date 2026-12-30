@@ -43,7 +43,7 @@ module EmailStore =
         { Repo: string
           Number: int
           Included: DateTimeOffset
-          Latest: DateTimeOffset }
+          LastActive: DateTimeOffset }
 
     [<CLIMutable>]
     type StoreDto =
@@ -59,8 +59,9 @@ module EmailStore =
         { /// The newest email its row had included. Only a review request after
           /// this brings the row back.
           Included: DateTimeOffset
-          /// The newest email about it since, which keeps it remembered.
-          Latest: DateTimeOffset }
+          /// When it was checked off, or its newest email since. It's remembered
+          /// for the retention period from here, however quiet it had been.
+          LastActive: DateTimeOffset }
 
     type EmailStore =
         { /// The polling cursor as of the last successful poll.
@@ -110,7 +111,7 @@ module EmailStore =
         { store with Pending = store.Pending @ fresh }
 
     /// Check an email off: drop it from Pending and remember it as done.
-    let private markOneDone (store: EmailStore) (id: EmailId) : EmailStore =
+    let private markOneDone (now: DateTimeOffset) (store: EmailStore) (id: EmailId) : EmailStore =
         match tryPending id store with
         | None -> store
         | Some row ->
@@ -122,11 +123,17 @@ module EmailStore =
                     | None -> store.DonePullRequests
                     | Some a ->
                         store.DonePullRequests
-                        |> Map.add a.PullRequest { Included = a.Latest; Latest = a.Latest } }
+                        |> Map.add a.PullRequest { Included = a.Latest; LastActive = max now a.Latest } }
 
-    /// Check off several emails at once (e.g. "Dismiss all").
-    let markDone (ids: EmailId list) (store: EmailStore) : EmailStore =
-        List.fold markOneDone store ids
+    /// Check off several rows at once (e.g. "Dismiss all"). A row that a newer
+    /// review request has changed since it was shown is kept: the user hasn't
+    /// seen that request yet.
+    let markDone (now: DateTimeOffset) (shown: ShownEmail list) (store: EmailStore) : EmailStore =
+        let isAsShown (s: ShownEmail) =
+            tryPending s.Id store |> Option.exists (fun row -> row.Email.Received <= s.Received)
+        shown
+        |> List.filter isAsShown
+        |> List.fold (fun acc s -> markOneDone now acc s.Id) store
 
     // ----- Folding new mail into rows
 
@@ -162,12 +169,16 @@ module EmailStore =
 
     let private foldIntoRow keepFinished (status: PullRequestStatus) (email: Email) (row: EmailAlert) (current: PullRequestActivity) store =
         let rowId = row.Email.Id
-        let activity : PullRequestActivity = { current with Latest = max current.Latest email.Received }
+        let isFinished = current.Status = Merged || current.Status = Closed
+        // Chatter after a merge or close doesn't move `Latest` on, so a review
+        // request that arrives late is still compared with when it finished.
+        let activity : PullRequestActivity =
+            if isFinished && status = Active then current
+            else { current with Latest = max current.Latest email.Received }
         let store = fold email store
         // Mail can arrive out of order, and startup re-scans reach back before
         // the row. Anything older than what the row shows isn't an update.
         let isOlderThanRow = email.Received < row.Email.Received
-        let isFinished = current.Status = Merged || current.Status = Closed
         let isBeforeFinish = isFinished && email.Received <= current.Latest
         let withActivity (a: PullRequestActivity) = replaceRow { row with Activity = Some a } store
         let counted = { activity with Updates = activity.Updates + 1 }
@@ -180,7 +191,7 @@ module EmailStore =
         | _ when isOlderThanRow -> None, store
         | Merged | Closed when keepFinished ->
             Some(Updated rowId), withActivity { counted with Status = status }
-        | Merged | Closed -> Some(Removed rowId), markOneDone (withActivity activity) rowId
+        | Merged | Closed -> Some(Removed rowId), markOneDone email.Received (withActivity activity) rowId
         | Active | ReviewRequested -> Some(Updated rowId), withActivity counted
 
     let private receivePullRequest keepFinished (pr: PullRequestId) (incoming: EmailRules.Incoming) store =
@@ -192,15 +203,19 @@ module EmailStore =
                 row.Activity
                 |> Option.filter (fun a -> a.PullRequest = pr)
                 |> Option.map (fun a -> row, a))
-        let wasPassedOver = Map.containsKey email.Id store.PassedOver
+        // Older mail no rule wanted, seen before the row was added, isn't news.
+        // Newer mail, or mail a rule added since does want, still applies.
+        let isOldNews (row: EmailAlert) =
+            Option.isNone incoming.RuleName
+            && email.Received <= row.Email.Received
+            && Map.containsKey email.Id store.PassedOver
         match listed, Map.tryFind pr store.DonePullRequests, incoming.RuleName with
-        | Some _, _, _
-        | _, Some _, _ when wasPassedOver -> None, store
+        | Some(row, _), _, _ when isOldNews row -> None, store
         | Some(row, activity), _, _ -> foldIntoRow keepFinished status email row activity store
         | None, Some d, ruleName when status = ReviewRequested && email.Received > d.Included ->
             addPullRequestRow pr status email (Option.defaultValue "" ruleName) store
         | None, Some d, _ ->
-            let seen : DonePullRequest = { d with Latest = max d.Latest email.Received }
+            let seen : DonePullRequest = { d with LastActive = max d.LastActive email.Received }
             None, fold email { store with DonePullRequests = Map.add pr seen store.DonePullRequests }
         | None, None, None ->
             None, { store with PassedOver = Map.add email.Id email.Received store.PassedOver }
@@ -255,7 +270,7 @@ module EmailStore =
             Completed = store.Completed |> Map.filter (fun _ r -> r >= cutoff)
             Folded = store.Folded |> Map.filter (fun _ r -> r >= cutoff)
             PassedOver = store.PassedOver |> Map.filter (fun _ r -> r >= cutoff)
-            DonePullRequests = store.DonePullRequests |> Map.filter (fun _ d -> d.Latest >= cutoff) }
+            DonePullRequests = store.DonePullRequests |> Map.filter (fun _ d -> d.LastActive >= cutoff) }
 
     /// The cursor moves every poll; only persist that movement once it's
     /// drifted this far, so an idle day isn't a write per poll. On restart
@@ -320,7 +335,7 @@ module EmailStore =
         |> Array.filter (fun d -> not (isNull (box d)) && not (String.IsNullOrEmpty d.Repo))
         |> Array.map (fun d ->
             { PullRequestId.Repo = d.Repo; Number = d.Number },
-            { DonePullRequest.Included = d.Included; Latest = d.Latest })
+            { DonePullRequest.Included = d.Included; LastActive = d.LastActive })
         |> Map.ofArray
 
     /// The saved row's pull request, if it's about one. Files from before pull
@@ -384,7 +399,7 @@ module EmailStore =
                     { DonePullRequestDto.Repo = pr.Repo
                       Number = pr.Number
                       Included = d.Included
-                      Latest = d.Latest }) }
+                      LastActive = d.LastActive }) }
         JsonSerializer.Serialize(dto, jsonOptions)
 
     /// Parse a saved store; anything unreadable yields the empty store

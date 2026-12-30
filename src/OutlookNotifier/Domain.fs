@@ -104,7 +104,8 @@ module Domain =
           Status: PullRequestStatus
           /// Emails received since the row was added or review last requested.
           Updates: int
-          /// Received time of the newest email folded into the row.
+          /// Received time of the newest email folded into the row, or of the
+          /// merge or close once finished.
           Latest: DateTimeOffset }
 
     /// An email that matched one of the configured rules and should be
@@ -116,12 +117,16 @@ module Domain =
           /// Set when the row stands for a whole GitHub pull request.
           Activity: PullRequestActivity option }
 
+    /// An email row as it was on screen. `Received` tells a row the user saw
+    /// from one a newer review request has since changed.
+    type ShownEmail = { Id: EmailId; Received: DateTimeOffset }
+
     /// The user action taken on email reminder rows. Opening keeps the row
     /// (it's a to-do until checked off); Done checks off one or more rows in
     /// one go (a single Done for "Dismiss all", so it's one store write).
     type EmailAction =
         | OpenEmail of url: string
-        | Done of EmailId list
+        | Done of ShownEmail list
 
     /// A mailbox folder, used to resolve a configured folder display name to
     /// the id scanned for reminders.

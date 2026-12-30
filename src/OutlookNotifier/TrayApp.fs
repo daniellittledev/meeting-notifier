@@ -132,9 +132,10 @@ module TrayApp =
             | OpenEmail url -> Browser.openEmail url
             // Remember them on disk so they never come back, even after a
             // restart. A whole "Dismiss all" arrives as one Done: one write.
-            | Done ids ->
+            | Done shown ->
                 lock stateLock (fun () ->
-                    commitEmailStore DateTimeOffset.Now (EmailStore.markDone ids emailStore))
+                    let now = DateTimeOffset.Now
+                    commitEmailStore now (EmailStore.markDone now shown emailStore))
 
         // Lazily create the single reminders window. Must run on the UI
         // thread, so only call it from inside postToUi.
