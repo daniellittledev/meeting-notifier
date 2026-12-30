@@ -367,6 +367,11 @@ type ReminderWindow() =
                 addButton "\uE714" "Join" (fun () -> // video glyph
                     onAction (Join url)
                     removeReminder r.Key))
+            // Opening the chat keeps the row: the meeting still needs joining or dismissing.
+            joinUrl
+            |> Option.bind TeamsLink.chatUrl
+            |> Option.iter (fun url ->
+                addButton "\uE8BD" "Open meeting chat" (fun () -> onAction (OpenChat url))) // message glyph
             addButton "\uE823" "Snooze until 2 min before start" (fun () -> // clock glyph
                 onAction (Snooze (start.AddMinutes(-snoozeLeadMinutes)))
                 removeReminder r.Key)

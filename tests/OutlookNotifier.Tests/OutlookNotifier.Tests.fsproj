@@ -19,6 +19,8 @@
              Link="_src\GitHubMail.fs" />
     <Compile Include="..\..\src\OutlookNotifier\EmailLink.fs"
              Link="_src\EmailLink.fs" />
+    <Compile Include="..\..\src\OutlookNotifier\TeamsLink.fs"
+             Link="_src\TeamsLink.fs" />
     <Compile Include="..\..\src\OutlookNotifier\Config.fs"
              Link="_src\Config.fs" />
     <Compile Include="..\..\src\OutlookNotifier\EmailRules.fs"
@@ -37,6 +39,7 @@
     <Compile Include="ConfigTests.fs" />
     <Compile Include="GitHubMailTests.fs" />
     <Compile Include="EmailLinkTests.fs" />
+    <Compile Include="TeamsLinkTests.fs" />
     <Compile Include="EmailRulesTests.fs" />
     <Compile Include="EmailStoreTests.fs" />
     <Compile Include="GraphParsingTests.fs" />

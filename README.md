@@ -11,7 +11,7 @@ meeting with a reminder on alerts at its own lead time and again 2 minutes
 before start. When an alert fires, the app surfaces it hard-to-miss:
 
 1. An aggregating **Reminders window** (Outlook-styled) listing every active
-   meeting, with per-row Join (Teams) / Snooze / Dismiss actions. Closing it
+   meeting, with per-row Join (Teams) / Chat / Snooze / Dismiss actions. Closing it
    only minimizes it; the next reminder pops it back to the front.
 2. **Taskbar flashing** — `FlashWindowEx` with `FLASHW_TRAY |
    FLASHW_TIMERNOFG`; flashing continues until you click the window.
